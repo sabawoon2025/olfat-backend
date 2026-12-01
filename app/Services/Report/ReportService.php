@@ -587,14 +587,15 @@ class ReportService
             ->with(['variant.product', 'location', 'user'])
             ->when($locationId, fn ($q) => $q->where('location_id', $locationId))
             ->when($from, fn ($q) => $q->where('damaged_at', '>=', $from->copy()->startOfDay()))
-            ->when($to, fn ($q) => $q->where('damaged_at', '<=', $to->copy()->endOfDay()))
-            ->latest('damaged_at');
+            ->when($to, fn ($q) => $q->where('damaged_at', '<=', $to->copy()->endOfDay()));
 
+        // Aggregate must not inherit ORDER BY (MySQL ONLY_FULL_GROUP_BY → 500).
         $summary = (clone $query)
+            ->reorder()
             ->selectRaw('COUNT(*) as records_count, COALESCE(SUM(quantity), 0) as total_quantity')
             ->first();
 
-        $rows = (clone $query)->limit(200)->get();
+        $rows = (clone $query)->latest('damaged_at')->limit(200)->get();
 
         return [
             'filters' => $this->filtersPayload($from, $to, $locationId),
