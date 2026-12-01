@@ -13,6 +13,7 @@ use App\Support\Pagination;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
+use RuntimeException;
 use Throwable;
 
 class PurchaseController extends Controller
@@ -62,7 +63,7 @@ class PurchaseController extends Controller
                 ...$request->validated(),
                 'user' => $request->user(),
             ]);
-        } catch (InvalidArgumentException $e) {
+        } catch (InvalidArgumentException|RuntimeException $e) {
             return ApiResponse::error($e->getMessage(), null, 422);
         } catch (Throwable $e) {
             report($e);
@@ -92,7 +93,7 @@ class PurchaseController extends Controller
                 ...$request->validated(),
                 'user' => $request->user(),
             ]);
-        } catch (InvalidArgumentException $e) {
+        } catch (InvalidArgumentException|RuntimeException $e) {
             return ApiResponse::error($e->getMessage(), null, 422);
         } catch (Throwable $e) {
             report($e);

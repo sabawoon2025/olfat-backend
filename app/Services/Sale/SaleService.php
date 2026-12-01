@@ -182,6 +182,37 @@ class SaleService
                 throw new InvalidArgumentException('paid_amount cannot be negative.');
             }
 
+            $itemsChanged = ! $this->incomingItemsMatchExisting($sale, $data['items']);
+
+            // Paid / customer / currency only — do not reverse stock.
+            if (! $itemsChanged) {
+                $totalAmount = round((float) $sale->total_amount, 2);
+                if ($paidAmount > $totalAmount) {
+                    throw new InvalidArgumentException('paid_amount cannot exceed total_amount.');
+                }
+
+                $remainingAmount = round($totalAmount - $paidAmount, 2);
+                $paymentType = $this->resolvePaymentType($paidAmount, $remainingAmount, $totalAmount);
+
+                $sale->fill([
+                    'customer_id' => $data['customer_id'],
+                    'sold_at' => $data['sold_at'] ?? $sale->sold_at,
+                    'paid_amount' => $paidAmount,
+                    'remaining_amount' => $remainingAmount,
+                    'payment_type' => $paymentType,
+                    'notes' => array_key_exists('notes', $data) ? $data['notes'] : $sale->notes,
+                    'currency' => $currency,
+                ]);
+                $sale->save();
+
+                PartyBalanceSync::rebuildCustomer($oldCustomerId);
+                if ((int) $data['customer_id'] !== $oldCustomerId) {
+                    PartyBalanceSync::rebuildCustomer((int) $data['customer_id']);
+                }
+
+                return $sale->load(['items.variant.product', 'customer', 'location', 'user']);
+            }
+
             foreach ($sale->items as $existingItem) {
                 $this->stockService->apply([
                     'product_variant_id' => $existingItem->product_variant_id,
