@@ -8,6 +8,8 @@
   var priceManual = false;
   var paidManual = false;
   var lineSeq = 0;
+  // When editing a sale, add original line qty back so stock checks are not double-counted.
+  var editStockBonus = {};
 
   function mode() {
     return document.body.getAttribute('data-transaction') || 'sales';
@@ -155,10 +157,59 @@
     return global.MBMS_API.stockAtLocation(variantId, locationId);
   }
 
+  function clearEditStockBonus() {
+    editStockBonus = {};
+  }
+
+  function setEditStockBonusFromRecord(record) {
+    clearEditStockBonus();
+    if (!isSales() || !record) {
+      return;
+    }
+    var lines = Array.isArray(record.items) && record.items.length
+      ? record.items
+      : [{
+        product_variant_id: record.variant_id,
+        quantity_raw: record.quantity_raw != null ? record.quantity_raw : record.quantity
+      }];
+    lines.forEach(function (line) {
+      var variantId = line.product_variant_id || line.variant_id;
+      if (!variantId) {
+        return;
+      }
+      var qty = line.quantity_raw != null ? num(line.quantity_raw) : num(line.quantity);
+      if (!(qty > 0)) {
+        return;
+      }
+      var key = String(variantId);
+      editStockBonus[key] = (editStockBonus[key] || 0) + qty;
+    });
+  }
+
+  function stockBonusFor(variantId) {
+    if (!variantId) {
+      return 0;
+    }
+    return num(editStockBonus[String(variantId)] || 0);
+  }
+
+  function effectiveStock(variantId, locationId) {
+    var stock = stockFor(variantId, locationId);
+    var bonus = stockBonusFor(variantId);
+    var onHand = stock.qty != null ? num(stock.qty) : null;
+    return {
+      qty: onHand != null ? onHand + bonus : (bonus > 0 ? bonus : null),
+      onHand: onHand,
+      bonus: bonus,
+      unit: stock.unit || '',
+      location: stock.location || ''
+    };
+  }
+
   function availableStock() {
     var variantId = (document.getElementById('tx-variant') || {}).value || '';
     var locationId = workLocationId();
-    return stockFor(variantId, locationId);
+    return effectiveStock(variantId, locationId);
   }
 
   function updateLineStockHint(lineEl) {
@@ -195,16 +246,18 @@
       hint.classList.remove('is-ok', 'is-bad');
       return;
     }
-    var stock = stockFor(variantId, locationId);
+    var stock = effectiveStock(variantId, locationId);
     var qty = stock.qty != null ? stock.qty : 0;
     var place = stock.location || locationName || 'this location';
-    hint.textContent = 'Stock in ' + place + ': ' + qty;
+    hint.textContent = stock.bonus > 0
+      ? ('Available for this edit in ' + place + ': ' + qty + ' (includes ' + stock.bonus + ' from this invoice)')
+      : ('Stock in ' + place + ': ' + qty);
     hint.classList.toggle('is-ok', qty > 0);
     hint.classList.toggle('is-bad', qty <= 0);
 
     var wanted = num(qtyInput && qtyInput.value);
     if (error && qtyInput) {
-      if (wanted > 0 && wanted > qty) {
+      if (wanted > 0 && wanted > qty + 0.00001) {
         error.hidden = false;
         error.textContent = 'Only ' + qty + ' available.';
         qtyInput.classList.add('is-invalid');
@@ -253,13 +306,15 @@
     var stock = availableStock();
     var qty = stock.qty != null ? stock.qty : 0;
     var place = stock.location || locationName || 'this location';
-    hint.textContent = 'Available in ' + place + ': ' + qty + '. Sales use stock from this location only.';
+    hint.textContent = stock.bonus > 0
+      ? ('Available for this edit in ' + place + ': ' + qty + ' (includes ' + stock.bonus + ' from this invoice).')
+      : ('Available in ' + place + ': ' + qty + '. Sales use stock from this location only.');
     hint.classList.toggle('text-success', qty > 0);
     hint.classList.toggle('text-danger', qty <= 0);
 
     var wanted = num(qtyInput && qtyInput.value);
     if (error && qtyInput) {
-      if (wanted > 0 && wanted > qty) {
+      if (wanted > 0 && wanted > qty + 0.00001) {
         error.hidden = false;
         error.textContent = 'You do not have this quantity in stock. Available: ' + qty + ' in ' + place + '.';
         qtyInput.classList.add('is-invalid');
@@ -747,8 +802,8 @@
       seen[String(variantId)] = true;
 
       if (global.MBMS_API && typeof global.MBMS_API.stockAtLocation === 'function') {
-        var available = stockFor(variantId, locationId);
-        if (qty > Number(available.qty || 0)) {
+        var available = effectiveStock(variantId, locationId);
+        if (qty > Number(available.qty || 0) + 0.00001) {
           var place = available.location || 'this location';
           errors.push(label + ': only ' + available.qty + ' available in ' + place + '.');
           return;
@@ -832,6 +887,7 @@
 
   function clearEditMode() {
     setEditMode('');
+    clearEditStockBonus();
   }
 
   function categoryForVariant(variantId) {
@@ -858,6 +914,7 @@
     priceManual = true;
     paidManual = true;
     setEditMode(record.id, record.reference_no || '');
+    setEditStockBonusFromRecord(record);
 
     var partyEl = document.getElementById('tx-party');
     var partyId = isSales() ? record.customer_id : record.supplier_id;
@@ -1761,8 +1818,8 @@
           }
 
           if (isSales() && global.MBMS_API && typeof global.MBMS_API.stockAtLocation === 'function') {
-            var available = global.MBMS_API.stockAtLocation(values.variant, values.location);
-            if (qty > Number(available.qty || 0)) {
+            var available = effectiveStock(values.variant, values.location);
+            if (qty > Number(available.qty || 0) + 0.00001) {
               var place = available.location || 'this location';
               throw {
                 message: 'You do not have this quantity in stock. Available: ' + available.qty + ' in ' + place + '.',
