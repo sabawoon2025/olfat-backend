@@ -1747,18 +1747,23 @@
             var multiTotal = roundMoney(collected.lines.reduce(function (sum, line) {
               return sum + line.line_total;
             }, 0));
+            var editId = (document.getElementById('tx-id') || {}).value;
             var multiPaid = values.paid === '' || values.paid == null ? 0 : num(values.paid);
-            if (values.payment_type === 'cash' && multiPaid <= 0) {
+            // Auto-fill full cash payment only on NEW sales. Never overwrite paid on edit.
+            if (!editId && values.payment_type === 'cash' && multiPaid <= 0) {
               multiPaid = multiTotal;
             }
-            if (multiPaid > multiTotal) {
+            if (multiPaid > multiTotal + 0.00001) {
               throw {
                 message: 'Paid amount cannot exceed the grand total.',
                 errors: { paid: ['Paid amount cannot exceed the grand total.'] }
               };
             }
             var multiRemaining = roundMoney(Math.max(0, multiTotal - multiPaid));
-            var editId = (document.getElementById('tx-id') || {}).value;
+            // Derive payment type from amounts so Cash + Paid 0 does not silently become a full cash sale.
+            var derivedPaymentType = multiRemaining <= 0
+              ? 'cash'
+              : (multiPaid > 0 ? 'mixed' : 'credit');
             var first = collected.lines[0];
             var record = {
               category: first.category,
@@ -1774,7 +1779,7 @@
               total: multiTotal,
               paid: multiPaid,
               remaining: multiRemaining,
-              payment_type: values.payment_type || (multiRemaining > 0 ? 'credit' : 'cash'),
+              payment_type: derivedPaymentType,
               date: values.date || todayIso(),
               location: values.location,
               location_id: values.location,
@@ -1794,21 +1799,21 @@
             }
             var submitMethod = editId ? 'put' : 'post';
             var submitPath = editId ? endpoint() + '/' + encodeURIComponent(editId) : endpoint();
-            return global.MBMS_RECORDS.submitOrMock(submitMethod, submitPath, record, function (body) {
-              if (editId) {
-                return global.MBMS_RECORDS.storeUpdate(storeKey(), editId, body);
-              }
-              return global.MBMS_RECORDS.storeSave(storeKey(), body);
-            }).then(function (result) {
+            return global.MBMS_RECORDS.submitOrMock(submitMethod, submitPath, record).then(function (result) {
               var saved = global.MBMS_UTILS.unwrap(result.data) || result.data || {};
+              if (result.source !== 'api') {
+                throw {
+                  message: 'Sale was not saved to the server. Check your connection and try again.',
+                  errors: { form: ['API save failed'] }
+                };
+              }
               global.MBMS_UI.notify({
-                type: result.source === 'api' ? 'success' : 'warning',
-                title: result.source === 'api' ? 'Saved' : 'Saved locally',
-                message: result.source === 'api'
-                  ? (editId
-                    ? 'Sale updated. Related stock, balances, and reports were refreshed.'
-                    : 'Sale saved. Opening the invoice for print or WhatsApp.')
-                  : 'API not connected. Sample record only. Stock was not changed in the browser.'
+                type: 'success',
+                title: 'Saved',
+                message: editId
+                  ? ('Sale updated. Paid: ' + moneyText(saved.paid_raw != null ? saved.paid_raw : multiPaid) +
+                    ' · Remaining: ' + moneyText(saved.remaining_raw != null ? saved.remaining_raw : multiRemaining) + '.')
+                  : 'Sale saved. Opening the invoice for print or WhatsApp.'
               });
               form.reset();
               form.classList.remove('was-validated');
@@ -1858,6 +1863,9 @@
           }
 
           if (isSales() && global.MBMS_API && typeof global.MBMS_API.stockAtLocation === 'function') {
+            if (editingSaleId() && stockBonusFor(values.variant) <= 0) {
+              captureEditStockBonusFromForm();
+            }
             var available = effectiveStock(values.variant, values.location);
             if (qty > Number(available.qty || 0) + 0.00001) {
               var place = available.location || 'this location';
@@ -1869,12 +1877,22 @@
           }
 
           var total = roundMoney(qty * price);
+          var editId = (document.getElementById('tx-id') || {}).value;
           var paid = values.paid === '' || values.paid == null ? 0 : num(values.paid);
-          if (values.payment_type === 'cash' && paid <= 0) {
+          // Auto-fill full cash payment only on NEW sales. Never overwrite paid on edit.
+          if (!editId && values.payment_type === 'cash' && paid <= 0) {
             paid = total;
           }
+          if (paid > total + 0.00001) {
+            throw {
+              message: 'Paid amount cannot exceed the grand total.',
+              errors: { paid: ['Paid amount cannot exceed the grand total.'] }
+            };
+          }
           var remaining = roundMoney(Math.max(0, total - paid));
-          var editId = (document.getElementById('tx-id') || {}).value;
+          var derivedPaymentType = remaining <= 0
+            ? 'cash'
+            : (paid > 0 ? 'mixed' : 'credit');
 
           var record = {
             category: category,
@@ -1886,7 +1904,7 @@
             total: total,
             paid: paid,
             remaining: remaining,
-            payment_type: values.payment_type || (remaining > 0 ? 'credit' : 'cash'),
+            payment_type: derivedPaymentType,
             date: values.date || todayIso(),
             location: values.location,
             location_id: values.location,
@@ -1908,25 +1926,24 @@
           }];
           var submitMethod = editId ? 'put' : 'post';
           var submitPath = editId ? endpoint() + '/' + encodeURIComponent(editId) : endpoint();
-          return global.MBMS_RECORDS.submitOrMock(submitMethod, submitPath, record, function (body) {
-            if (editId) {
-              return global.MBMS_RECORDS.storeUpdate(storeKey(), editId, body);
-            }
-            return global.MBMS_RECORDS.storeSave(storeKey(), body);
-          }).then(function (result) {
+          return global.MBMS_RECORDS.submitOrMock(submitMethod, submitPath, record).then(function (result) {
             var saved = global.MBMS_UTILS.unwrap(result.data) || result.data || {};
+            if (result.source !== 'api') {
+              throw {
+                message: 'Record was not saved to the server. Check your connection and try again.',
+                errors: { form: ['API save failed'] }
+              };
+            }
             global.MBMS_UI.notify({
-              type: result.source === 'api' ? 'success' : 'warning',
-              title: result.source === 'api' ? 'Saved' : 'Saved locally',
-              message: result.source === 'api'
-                ? (editId
-                  ? (isSales()
-                    ? 'Sale updated. Related stock, balances, and reports were refreshed.'
-                    : 'Purchase updated. Related stock, balances, and reports were refreshed.')
-                  : (isSales()
-                    ? 'Sale saved. Opening the invoice for print or WhatsApp.'
-                    : 'Purchase saved. Stock, supplier balance, and dashboard totals were updated.'))
-                : 'API not connected. Sample record only. Stock was not changed in the browser.'
+              type: 'success',
+              title: 'Saved',
+              message: editId
+                ? ((isSales() ? 'Sale' : 'Purchase') + ' updated. Paid: ' +
+                  moneyText(saved.paid_raw != null ? saved.paid_raw : paid) +
+                  ' · Remaining: ' + moneyText(saved.remaining_raw != null ? saved.remaining_raw : remaining) + '.')
+                : (isSales()
+                  ? 'Sale saved. Opening the invoice for print or WhatsApp.'
+                  : 'Purchase saved. Stock, supplier balance, and dashboard totals were updated.')
             });
             form.reset();
             form.classList.remove('was-validated');
