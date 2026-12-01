@@ -1286,7 +1286,7 @@
             if (!row.id) {
               return '';
             }
-            return '<div class="d-flex flex-wrap gap-1">' +
+            return '<div class="d-inline-flex align-items-center gap-1 text-nowrap">' +
               global.MBMS_RECORDS.actionButton(
                 { 'data-edit-tx': row.id },
                 'Edit',
@@ -1332,7 +1332,7 @@
             if (!row.id) {
               return '';
             }
-            return '<div class="d-flex flex-wrap gap-1">' +
+            return '<div class="d-inline-flex align-items-center gap-1 text-nowrap">' +
               global.MBMS_RECORDS.actionButton(
                 { 'data-edit-tx': row.id },
                 'Edit',
