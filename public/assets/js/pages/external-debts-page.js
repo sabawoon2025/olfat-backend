@@ -415,8 +415,9 @@
       : '';
     document.getElementById('debt-paid').value = record.paid_received_raw != null
       ? String(record.paid_received_raw)
-      : '0';
-    document.getElementById('debt-paid').readOnly = true;
+      : (record.paid_amount_raw != null ? String(record.paid_amount_raw) : '0');
+    document.getElementById('debt-paid').readOnly = false;
+    document.getElementById('debt-paid').disabled = false;
     document.getElementById('debt-reason').value = record.reason || record.notes || '';
     document.getElementById('debt-date').value = record.date || todayIso();
     var locEl = document.getElementById('debt-location');
@@ -544,14 +545,13 @@
             direction: values.direction,
             reason: values.reason,
             original_amount: original,
+            paid_received: paid,
+            paid_amount: paid,
             currency: values.currency === 'USD' ? 'USD' : 'AFN',
             date: values.date || todayIso(),
             location: values.location,
             location_id: values.location
           };
-          if (!editId) {
-            record.paid_received = paid;
-          }
 
           var method = editId ? 'put' : 'post';
           var path = 'external-debts' + (editId ? '/' + editId : '');

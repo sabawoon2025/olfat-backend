@@ -74,6 +74,34 @@ class EditAndDeleteModulesTest extends TestCase
         $this->assertSame('150.00', (string) $sale->fresh()->remaining_amount);
     }
 
+    public function test_external_debt_update_can_change_paid_and_remaining(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $party = ExternalParty::factory()->create();
+        $location = Location::factory()->create();
+        $debtId = $this->postJson('/api/v1/external-debts', [
+            'external_party_id' => $party->id,
+            'direction' => ExternalDebtDirection::PersonOwes->value,
+            'reason' => 'Loan',
+            'original_amount' => 500,
+            'paid_amount' => 50,
+            'location_id' => $location->id,
+        ])->assertCreated()->json('data.id');
+
+        $this->putJson('/api/v1/external-debts/'.$debtId, [
+            'direction' => ExternalDebtDirection::PersonOwes->value,
+            'reason' => 'Loan',
+            'original_amount' => 500,
+            'paid_amount' => 200,
+            'currency' => 'AFN',
+        ])->assertOk()
+            ->assertJsonPath('data.paid_amount', '200.00')
+            ->assertJsonPath('data.remaining_amount', '300.00')
+            ->assertJsonPath('data.status', 'open');
+    }
+
     public function test_external_debt_destroy_deletes_payments_in_transaction(): void
     {
         $user = User::factory()->create();

@@ -1675,6 +1675,7 @@
         direction: body.direction,
         reason: body.reason,
         original_amount: num(body.original_amount),
+        paid_amount: num(body.paid_received != null ? body.paid_received : body.paid_amount),
         opened_at: body.date || null,
         currency: normalizeCurrency(body.currency)
       };

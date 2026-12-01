@@ -118,6 +118,7 @@ class ExternalDebtService
      * @param  array{
      *     reason?:string,
      *     original_amount?:float|string,
+     *     paid_amount?:float|string,
      *     notes?:string|null,
      *     opened_at?:\DateTimeInterface|string|null,
      *     currency?:string|null,
@@ -134,9 +135,15 @@ class ExternalDebtService
             throw new InvalidArgumentException('original_amount must be greater than zero.');
         }
 
-        $paid = round((float) $debt->paid_amount, 2);
-        if ($original < $paid) {
-            throw new InvalidArgumentException('original_amount cannot be less than the total paid on this debt.');
+        $paid = array_key_exists('paid_amount', $data)
+            ? round((float) $data['paid_amount'], 2)
+            : round((float) $debt->paid_amount, 2);
+
+        if ($paid < 0) {
+            throw new InvalidArgumentException('paid_amount cannot be negative.');
+        }
+        if ($paid > $original) {
+            throw new InvalidArgumentException('paid_amount cannot exceed original_amount.');
         }
 
         $currency = CurrencyGuard::normalize($data['currency'] ?? $debt->currency);
@@ -149,6 +156,7 @@ class ExternalDebtService
         $debt->fill([
             'reason' => $data['reason'] ?? $debt->reason,
             'original_amount' => $original,
+            'paid_amount' => $paid,
             'remaining_amount' => $remaining,
             'notes' => array_key_exists('notes', $data) ? $data['notes'] : $debt->notes,
             'opened_at' => $data['opened_at'] ?? $debt->opened_at,

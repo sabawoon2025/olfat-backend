@@ -118,6 +118,7 @@ class ExternalDebtController extends Controller
             'direction' => ['sometimes', 'required', Rule::in(ExternalDebtDirection::values())],
             'reason' => ['sometimes', 'required', 'string', 'max:255'],
             'original_amount' => ['sometimes', 'required', 'numeric', 'gt:0'],
+            'paid_amount' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'opened_at' => ['nullable', 'date'],
             'notes' => ['nullable', 'string'],
             'currency' => ['nullable', 'string', Rule::in(Currency::values())],
