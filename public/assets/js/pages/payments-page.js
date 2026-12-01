@@ -429,9 +429,9 @@
     if (preview) {
       preview.hidden = !bill;
       if (bill) {
-        document.getElementById('pay-preview-before').textContent = moneyText(before);
-        document.getElementById('pay-preview-amount').textContent = moneyText(amount);
-        document.getElementById('pay-preview-after').textContent = moneyText(after);
+        document.getElementById('pay-preview-before').textContent = moneyText(before) + ' ' + currency;
+        document.getElementById('pay-preview-amount').textContent = moneyText(amount) + ' ' + currency;
+        document.getElementById('pay-preview-after').textContent = moneyText(after) + ' ' + currency;
       }
     }
   }
@@ -448,6 +448,39 @@
     });
   }
 
+  function remainingDueTotals() {
+    var loc = workLocationId();
+    var afn = 0;
+    var usd = 0;
+    var docs = tradeDocs();
+    if (docs && docs.length) {
+      docs.forEach(function (doc) {
+        if (loc && String(doc.location_id || '') !== String(loc)) {
+          return;
+        }
+        var rem = doc.remaining_raw != null ? num(doc.remaining_raw) : num(doc.remaining);
+        if (!(rem > 0.00001)) {
+          return;
+        }
+        if (docCurrency(doc) === 'USD') {
+          usd += rem;
+        } else {
+          afn += rem;
+        }
+      });
+      return { afn: roundMoney(afn), usd: roundMoney(usd) };
+    }
+
+    var parties = isCustomer()
+      ? ((global.MBMS_CATALOG && global.MBMS_CATALOG.customers()) || [])
+      : ((global.MBMS_CATALOG && global.MBMS_CATALOG.suppliers()) || []);
+    parties.forEach(function (party) {
+      afn += partyBalance(party, 'AFN');
+      usd += partyBalance(party, 'USD');
+    });
+    return { afn: roundMoney(afn), usd: roundMoney(usd) };
+  }
+
   function render(source) {
     global.MBMS_RECORDS.showBanner(document.getElementById('source-banner'), source);
     var rows = filteredRows();
@@ -461,6 +494,7 @@
         totalAfn += amount;
       }
     });
+    var due = remainingDueTotals();
 
     global.MBMS_RECORDS.renderSummary(document.getElementById('list-summary'), [
       {
@@ -480,6 +514,18 @@
         label: isCustomer() ? 'Received USD' : 'Paid USD',
         value: moneyText(totalUsd) + ' USD',
         tone: isCustomer() ? 'success' : 'warning'
+      },
+      {
+        icon: 'bi-exclamation-circle',
+        label: isCustomer() ? 'Remaining due AFN' : 'Remaining payable AFN',
+        value: moneyText(due.afn) + ' AFN',
+        tone: due.afn > 0 ? 'warning' : 'muted'
+      },
+      {
+        icon: 'bi-exclamation-circle',
+        label: isCustomer() ? 'Remaining due USD' : 'Remaining payable USD',
+        value: moneyText(due.usd) + ' USD',
+        tone: due.usd > 0 ? 'warning' : 'muted'
       }
     ]);
 
@@ -581,9 +627,18 @@
 
   function load() {
     render();
-    return global.MBMS_RECORDS.fetchOrMock(endpoint(), mockList)
-      .then(function (result) {
-        render(result.source);
+    var tradePath = isCustomer() ? 'sales' : 'purchases';
+    return Promise.all([
+      global.MBMS_RECORDS.fetchOrMock(endpoint(), mockList),
+      global.MBMS_RECORDS.fetchOrMock(tradePath, function () { return []; }).catch(function () {
+        return { source: 'error', data: [] };
+      }),
+      global.MBMS_RECORDS.fetchOrMock(partyPath(), function () { return []; }).catch(function () {
+        return { source: 'error', data: [] };
+      })
+    ])
+      .then(function (results) {
+        render(results[0].source);
       })
       .catch(function () {
         render('error');
@@ -627,7 +682,9 @@
       syncChrome();
       global.MBMS_RECORDS.fillWorkLocation(document.getElementById('pay-location'));
       fillPartySelect();
-      warmParties();
+      warmParties().then(function () {
+        return load();
+      });
 
       var date = document.getElementById('pay-date');
       if (date && !date.value) {
@@ -797,8 +854,6 @@
           }
         });
       }
-
-      load();
     }
   };
 })(window);
