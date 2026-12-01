@@ -1098,6 +1098,46 @@
     });
   }
 
+  function deleteInvoice(id) {
+    if (!id || !global.MBMS_API || typeof global.MBMS_API.delete !== 'function') {
+      return Promise.reject(new Error('Invoice id is required.'));
+    }
+    var label = isSales() ? 'sale' : 'purchase';
+    var message = isSales()
+      ? 'Delete this sale? Stock will be restored and customer balance updated. This cannot be undone.'
+      : 'Delete this purchase? Stock from this purchase will be removed and supplier balance updated. This cannot be undone.';
+    if (!window.confirm(message)) {
+      return Promise.resolve(null);
+    }
+    return global.MBMS_API.delete(endpoint() + '/' + encodeURIComponent(id)).then(function () {
+      global.MBMS_UI.notify({
+        type: 'success',
+        message: (isSales() ? 'Sale' : 'Purchase') + ' deleted. Stock and balances were updated.'
+      });
+      if (global.MBMS_API.invalidateCaches) {
+        global.MBMS_API.invalidateCaches([
+          isSales() ? 'sales' : 'purchases',
+          isSales() ? 'customers' : 'suppliers',
+          'stock',
+          'stockBalances',
+          'dashboard'
+        ]);
+      }
+      return Promise.all([
+        global.MBMS_RECORDS.fetchOrMock(isSales() ? 'customers' : 'suppliers', function () { return []; }).catch(function () { return null; }),
+        global.MBMS_RECORDS.fetchOrMock('stock', function () { return []; }).catch(function () { return null; }),
+        refreshCatalogAfterTrade()
+      ]).then(function () {
+        return load();
+      });
+    }).catch(function (error) {
+      global.MBMS_UI.notify({
+        type: 'danger',
+        message: global.MBMS_UTILS.getErrorMessage(error, 'Could not delete this ' + label + '.')
+      });
+    });
+  }
+
   function handleEditQueryParam() {
     var editId = global.MBMS_RECORDS.queryParam('edit');
     if (!editId) {
@@ -1246,12 +1286,20 @@
             if (!row.id) {
               return '';
             }
-            return global.MBMS_RECORDS.actionButton(
-              { 'data-edit-tx': row.id },
-              'Edit',
-              'bi-pencil',
-              'btn-outline-secondary'
-            );
+            return '<div class="d-flex flex-wrap gap-1">' +
+              global.MBMS_RECORDS.actionButton(
+                { 'data-edit-tx': row.id },
+                'Edit',
+                'bi-pencil',
+                'btn-outline-secondary'
+              ) +
+              global.MBMS_RECORDS.actionButton(
+                { 'data-delete-tx': row.id },
+                'Delete',
+                'bi-trash',
+                'btn-outline-danger'
+              ) +
+              '</div>';
           }
         },
         {
@@ -1284,12 +1332,20 @@
             if (!row.id) {
               return '';
             }
-            return global.MBMS_RECORDS.actionButton(
-              { 'data-edit-tx': row.id },
-              'Edit',
-              'bi-pencil',
-              'btn-outline-secondary'
-            );
+            return '<div class="d-flex flex-wrap gap-1">' +
+              global.MBMS_RECORDS.actionButton(
+                { 'data-edit-tx': row.id },
+                'Edit',
+                'bi-pencil',
+                'btn-outline-secondary'
+              ) +
+              global.MBMS_RECORDS.actionButton(
+                { 'data-delete-tx': row.id },
+                'Delete',
+                'bi-trash',
+                'btn-outline-danger'
+              ) +
+              '</div>';
           }
         }
       );
@@ -1693,6 +1749,11 @@
                 message: global.MBMS_UTILS.getErrorMessage(error, 'Could not load invoice for editing.')
               });
             });
+            return;
+          }
+          var deleteBtn = event.target.closest('[data-delete-tx]');
+          if (deleteBtn) {
+            deleteInvoice(deleteBtn.getAttribute('data-delete-tx'));
           }
         });
       }

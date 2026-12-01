@@ -68,8 +68,8 @@ Route::prefix('v1')->group(function () {
         Route::apiResource('suppliers', SupplierController::class);
         Route::apiResource('products', ProductController::class);
         Route::apiResource('product-variants', ProductVariantController::class);
-        Route::apiResource('purchases', PurchaseController::class)->only(['index', 'store', 'show', 'update']);
-        Route::apiResource('sales', SaleController::class)->only(['index', 'store', 'show', 'update']);
+        Route::apiResource('purchases', PurchaseController::class)->only(['index', 'store', 'show', 'update', 'destroy']);
+        Route::apiResource('sales', SaleController::class)->only(['index', 'store', 'show', 'update', 'destroy']);
         Route::apiResource('customer-payments', CustomerPaymentController::class)->only(['index', 'store', 'show', 'update']);
         Route::apiResource('supplier-payments', SupplierPaymentController::class)->only(['index', 'store', 'show', 'update']);
         Route::apiResource('sales-returns', SalesReturnController::class)->only(['index', 'store', 'show', 'update']);

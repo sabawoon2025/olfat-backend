@@ -10,6 +10,7 @@ use App\Models\Sale;
 use App\Services\Sale\SaleService;
 use App\Support\ApiResponse;
 use App\Support\Pagination;
+use App\Support\ProvinceScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
@@ -112,5 +113,28 @@ class SaleController extends Controller
             SaleResource::make($sale)->resolve(),
             'Sale updated'
         );
+    }
+
+    public function destroy(Request $request, Sale $sale): JsonResponse
+    {
+        try {
+            ProvinceScope::assertSameProvince(
+                $request->user(),
+                (int) $sale->location_id,
+                'You can only delete sales from your own province.'
+            );
+
+            $this->saleService->destroy($sale, [
+                'user' => $request->user(),
+            ]);
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            return ApiResponse::error($e->getMessage(), null, 422);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('Sale could not be deleted.', null, 500);
+        }
+
+        return ApiResponse::success(null, 'Sale deleted');
     }
 }

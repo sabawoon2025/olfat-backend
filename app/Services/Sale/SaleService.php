@@ -313,6 +313,53 @@ class SaleService
         }, attempts: self::DEADLOCK_RETRIES);
     }
 
+    /**
+     * Delete one sale: restore stock for its lines, remove the sale, rebuild customer balance.
+     *
+     * @param  array{user:User}  $data
+     */
+    public function destroy(Sale $sale, array $data): void
+    {
+        DB::transaction(function () use ($sale, $data) {
+            $sale = Sale::query()->whereKey($sale->id)->lockForUpdate()->firstOrFail();
+            $sale->load('items');
+
+            if ($this->saleIsEditLocked($sale)) {
+                throw new InvalidArgumentException(
+                    'This sale cannot be deleted because it has linked customer payments or returns, or items have been returned. Remove those first.'
+                );
+            }
+
+            $customerId = (int) $sale->customer_id;
+
+            foreach ($sale->items as $existingItem) {
+                $qty = (float) $existingItem->quantity;
+                if ($qty <= 0) {
+                    continue;
+                }
+                $this->stockService->apply([
+                    'product_variant_id' => $existingItem->product_variant_id,
+                    'location_id' => $sale->location_id,
+                    'type' => StockMovementType::Sale,
+                    'quantity_change' => $qty,
+                    'unit' => $existingItem->unit,
+                    'quantity_in_unit' => $qty,
+                    'user' => $data['user'],
+                    'notes' => 'Sale delete reverse '.$sale->reference_no,
+                    'occurred_at' => $sale->sold_at,
+                    'reference_type' => Sale::class,
+                    'reference_id' => $sale->id,
+                    'allow_negative' => false,
+                ]);
+            }
+
+            $sale->items()->delete();
+            $sale->delete();
+
+            PartyBalanceSync::rebuildCustomer($customerId);
+        }, attempts: self::DEADLOCK_RETRIES);
+    }
+
     private function saleIsEditLocked(Sale $sale): bool
     {
         if ($sale->payments()->exists()) {

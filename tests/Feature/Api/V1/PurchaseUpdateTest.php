@@ -106,4 +106,35 @@ class PurchaseUpdateTest extends TestCase
         $this->assertSame(0.09, (float) StockBalance::query()->first()->quantity);
         $this->assertSame('6000.00', $supplier->fresh()->balance);
     }
+
+    public function test_destroy_purchase_reverses_stock_and_clears_payable(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $supplier = Supplier::factory()->create(['balance' => 0]);
+        $location = Location::factory()->create();
+        $variant = ProductVariant::factory()->create();
+
+        $purchaseId = $this->postJson('/api/v1/purchases', [
+            'supplier_id' => $supplier->id,
+            'location_id' => $location->id,
+            'paid_amount' => 0,
+            'items' => [
+                [
+                    'product_variant_id' => $variant->id,
+                    'quantity' => 10,
+                    'unit_price' => 5,
+                ],
+            ],
+        ])->assertCreated()->json('data.id');
+
+        $this->assertSame('50.00', $supplier->fresh()->balance);
+        $this->assertSame(10.0, (float) StockBalance::query()->first()->quantity);
+
+        $this->deleteJson('/api/v1/purchases/'.$purchaseId)->assertOk();
+
+        $this->assertDatabaseMissing('purchases', ['id' => $purchaseId]);
+        $this->assertSame('0.00', $supplier->fresh()->balance);
+        $this->assertSame(0.0, (float) StockBalance::query()->first()->quantity);
+    }
 }

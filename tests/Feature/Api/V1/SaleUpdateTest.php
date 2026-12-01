@@ -256,6 +256,84 @@ class SaleUpdateTest extends TestCase
         $this->assertGreaterThanOrEqual(200, (float) ($pl['summary']['revenue'] ?? $pl['summary']['gross_sales'] ?? 0));
     }
 
+    public function test_destroy_sale_restores_stock_and_clears_credit_balance(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $customer = Customer::factory()->create(['balance' => 0]);
+        $location = Location::factory()->create();
+        $variant = ProductVariant::factory()->create();
+        $this->seedStock($variant->id, $location->id, $user, 20);
+
+        $saleId = $this->postJson('/api/v1/sales', [
+            'customer_id' => $customer->id,
+            'location_id' => $location->id,
+            'paid_amount' => 0,
+            'items' => [
+                [
+                    'product_variant_id' => $variant->id,
+                    'quantity' => 5,
+                    'unit_price' => 40,
+                ],
+            ],
+        ])->assertCreated()->json('data.id');
+
+        $this->assertSame('200.00', $customer->fresh()->balance);
+        $this->assertDatabaseHas('stock_balances', [
+            'product_variant_id' => $variant->id,
+            'location_id' => $location->id,
+            'quantity' => 15,
+        ]);
+
+        $this->deleteJson('/api/v1/sales/'.$saleId)->assertOk();
+
+        $this->assertDatabaseMissing('sales', ['id' => $saleId]);
+        $this->assertSame('0.00', $customer->fresh()->balance);
+        $this->assertDatabaseHas('stock_balances', [
+            'product_variant_id' => $variant->id,
+            'location_id' => $location->id,
+            'quantity' => 20,
+        ]);
+    }
+
+    public function test_destroy_sale_blocked_when_customer_payment_linked(): void
+    {
+        $user = User::factory()->create();
+        Sanctum::actingAs($user);
+
+        $customer = Customer::factory()->create();
+        $location = Location::factory()->create();
+        $variant = ProductVariant::factory()->create();
+        $this->seedStock($variant->id, $location->id, $user, 20);
+
+        $saleId = $this->postJson('/api/v1/sales', [
+            'customer_id' => $customer->id,
+            'location_id' => $location->id,
+            'paid_amount' => 0,
+            'items' => [
+                [
+                    'product_variant_id' => $variant->id,
+                    'quantity' => 5,
+                    'unit_price' => 10,
+                ],
+            ],
+        ])->assertCreated()->json('data.id');
+
+        $this->postJson('/api/v1/customer-payments', [
+            'customer_id' => $customer->id,
+            'location_id' => $location->id,
+            'sale_id' => $saleId,
+            'amount' => 20,
+            'transaction_type' => PaymentTransactionType::Payment->value,
+        ])->assertCreated();
+
+        $this->deleteJson('/api/v1/sales/'.$saleId)
+            ->assertStatus(422);
+
+        $this->assertDatabaseHas('sales', ['id' => $saleId]);
+    }
+
     private function seedStock(int $variantId, int $locationId, User $user, float $qty): void
     {
         app(StockService::class)->apply([

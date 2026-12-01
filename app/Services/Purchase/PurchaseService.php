@@ -305,6 +305,52 @@ class PurchaseService
         }, attempts: self::DEADLOCK_RETRIES);
     }
 
+    /**
+     * Delete one purchase: reverse its stock in, remove the purchase, rebuild supplier balance.
+     *
+     * @param  array{user:User}  $data
+     */
+    public function destroy(Purchase $purchase, array $data): void
+    {
+        DB::transaction(function () use ($purchase, $data) {
+            $purchase = Purchase::query()->whereKey($purchase->id)->lockForUpdate()->firstOrFail();
+            $purchase->load('items');
+
+            if ($this->purchaseIsEditLocked($purchase)) {
+                throw new InvalidArgumentException(
+                    'This purchase cannot be deleted because it has linked supplier payments or returns, or items have been returned. Remove those first.'
+                );
+            }
+
+            $supplierId = (int) $purchase->supplier_id;
+
+            foreach ($purchase->items as $existingItem) {
+                $qty = (float) $existingItem->quantity;
+                if ($qty <= 0) {
+                    continue;
+                }
+                $this->stockService->apply([
+                    'product_variant_id' => $existingItem->product_variant_id,
+                    'location_id' => $purchase->location_id,
+                    'type' => StockMovementType::Purchase,
+                    'quantity_change' => -1 * $qty,
+                    'unit' => $existingItem->unit,
+                    'quantity_in_unit' => $qty,
+                    'user' => $data['user'],
+                    'notes' => 'Purchase delete reverse '.$purchase->reference_no,
+                    'occurred_at' => $purchase->purchased_at,
+                    'reference_type' => Purchase::class,
+                    'reference_id' => $purchase->id,
+                ]);
+            }
+
+            $purchase->items()->delete();
+            $purchase->delete();
+
+            PartyBalanceSync::rebuildSupplier($supplierId);
+        }, attempts: self::DEADLOCK_RETRIES);
+    }
+
     private function purchaseIsEditLocked(Purchase $purchase): bool
     {
         if ($purchase->payments()->exists()) {

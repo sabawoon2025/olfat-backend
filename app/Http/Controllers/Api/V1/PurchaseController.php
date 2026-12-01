@@ -10,6 +10,7 @@ use App\Models\Purchase;
 use App\Services\Purchase\PurchaseService;
 use App\Support\ApiResponse;
 use App\Support\Pagination;
+use App\Support\ProvinceScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
@@ -107,5 +108,28 @@ class PurchaseController extends Controller
             PurchaseResource::make($purchase)->resolve(),
             'Purchase updated'
         );
+    }
+
+    public function destroy(Request $request, Purchase $purchase): JsonResponse
+    {
+        try {
+            ProvinceScope::assertSameProvince(
+                $request->user(),
+                (int) $purchase->location_id,
+                'You can only delete purchases from your own province.'
+            );
+
+            $this->purchaseService->destroy($purchase, [
+                'user' => $request->user(),
+            ]);
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            return ApiResponse::error($e->getMessage(), null, 422);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('Purchase could not be deleted.', null, 500);
+        }
+
+        return ApiResponse::success(null, 'Purchase deleted');
     }
 }
