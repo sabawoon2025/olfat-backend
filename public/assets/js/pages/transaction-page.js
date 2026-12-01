@@ -1104,8 +1104,8 @@
     }
     var label = isSales() ? 'sale' : 'purchase';
     var message = isSales()
-      ? 'Delete this sale? Stock will be restored and customer balance updated. This cannot be undone.'
-      : 'Delete this purchase? Stock from this purchase will be removed and supplier balance updated. This cannot be undone.';
+      ? 'Delete this sale? Linked payments/returns for this sale will be removed, stock restored, and customer balance updated. This cannot be undone.'
+      : 'Delete this purchase? Linked payments/returns for this purchase will be removed, stock reversed, and supplier balance updated. This cannot be undone.';
     if (!window.confirm(message)) {
       return Promise.resolve(null);
     }

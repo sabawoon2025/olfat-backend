@@ -6,6 +6,8 @@ use App\Enums\StockMovementType;
 use App\Models\ProductVariant;
 use App\Models\Purchase;
 use App\Models\PurchaseItem;
+use App\Models\PurchaseReturn;
+use App\Models\SupplierPayment;
 use App\Models\User;
 use App\Services\Stock\StockService;
 use App\Support\CurrencyGuard;
@@ -306,7 +308,7 @@ class PurchaseService
     }
 
     /**
-     * Delete one purchase: reverse its stock in, remove the purchase, rebuild supplier balance.
+     * Delete one purchase: remove linked payments/returns, reverse net stock still in, rebuild balance.
      *
      * @param  array{user:User}  $data
      */
@@ -314,28 +316,26 @@ class PurchaseService
     {
         DB::transaction(function () use ($purchase, $data) {
             $purchase = Purchase::query()->whereKey($purchase->id)->lockForUpdate()->firstOrFail();
-            $purchase->load('items');
-
-            if ($this->purchaseIsEditLocked($purchase)) {
-                throw new InvalidArgumentException(
-                    'This purchase cannot be deleted because it has linked supplier payments or returns, or items have been returned. Remove those first.'
-                );
-            }
+            $purchase->load(['items', 'payments', 'returns.items']);
 
             $supplierId = (int) $purchase->supplier_id;
 
+            // Returns already removed stock for returned qty — only reverse what is still on hand from this purchase.
             foreach ($purchase->items as $existingItem) {
-                $qty = (float) $existingItem->quantity;
-                if ($qty <= 0) {
+                $remove = round(
+                    (float) $existingItem->quantity - (float) $existingItem->returned_quantity,
+                    4
+                );
+                if ($remove <= 0) {
                     continue;
                 }
                 $this->stockService->apply([
                     'product_variant_id' => $existingItem->product_variant_id,
                     'location_id' => $purchase->location_id,
                     'type' => StockMovementType::Purchase,
-                    'quantity_change' => -1 * $qty,
+                    'quantity_change' => -1 * $remove,
                     'unit' => $existingItem->unit,
-                    'quantity_in_unit' => $qty,
+                    'quantity_in_unit' => $remove,
                     'user' => $data['user'],
                     'notes' => 'Purchase delete reverse '.$purchase->reference_no,
                     'occurred_at' => $purchase->purchased_at,
@@ -343,6 +343,14 @@ class PurchaseService
                     'reference_id' => $purchase->id,
                 ]);
             }
+
+            foreach ($purchase->returns as $purchaseReturn) {
+                /** @var PurchaseReturn $purchaseReturn */
+                $purchaseReturn->items()->delete();
+                $purchaseReturn->delete();
+            }
+
+            SupplierPayment::query()->where('purchase_id', $purchase->id)->delete();
 
             $purchase->items()->delete();
             $purchase->delete();

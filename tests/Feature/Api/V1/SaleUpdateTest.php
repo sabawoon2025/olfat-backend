@@ -297,12 +297,12 @@ class SaleUpdateTest extends TestCase
         ]);
     }
 
-    public function test_destroy_sale_blocked_when_customer_payment_linked(): void
+    public function test_destroy_sale_removes_linked_customer_payment_and_restores_stock(): void
     {
         $user = User::factory()->create();
         Sanctum::actingAs($user);
 
-        $customer = Customer::factory()->create();
+        $customer = Customer::factory()->create(['balance' => 0]);
         $location = Location::factory()->create();
         $variant = ProductVariant::factory()->create();
         $this->seedStock($variant->id, $location->id, $user, 20);
@@ -328,10 +328,16 @@ class SaleUpdateTest extends TestCase
             'transaction_type' => PaymentTransactionType::Payment->value,
         ])->assertCreated();
 
-        $this->deleteJson('/api/v1/sales/'.$saleId)
-            ->assertStatus(422);
+        $this->deleteJson('/api/v1/sales/'.$saleId)->assertOk();
 
-        $this->assertDatabaseHas('sales', ['id' => $saleId]);
+        $this->assertDatabaseMissing('sales', ['id' => $saleId]);
+        $this->assertDatabaseMissing('customer_payments', ['sale_id' => $saleId]);
+        $this->assertSame('0.00', $customer->fresh()->balance);
+        $this->assertDatabaseHas('stock_balances', [
+            'product_variant_id' => $variant->id,
+            'location_id' => $location->id,
+            'quantity' => 20,
+        ]);
     }
 
     private function seedStock(int $variantId, int $locationId, User $user, float $qty): void

@@ -3,9 +3,11 @@
 namespace App\Services\Sale;
 
 use App\Enums\StockMovementType;
+use App\Models\CustomerPayment;
 use App\Models\ProductVariant;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\SalesReturn;
 use App\Models\User;
 use App\Services\Stock\StockService;
 use App\Support\CurrencyGuard;
@@ -314,7 +316,7 @@ class SaleService
     }
 
     /**
-     * Delete one sale: restore stock for its lines, remove the sale, rebuild customer balance.
+     * Delete one sale: remove linked payments/returns, restore net stock still out, rebuild balance.
      *
      * @param  array{user:User}  $data
      */
@@ -322,28 +324,26 @@ class SaleService
     {
         DB::transaction(function () use ($sale, $data) {
             $sale = Sale::query()->whereKey($sale->id)->lockForUpdate()->firstOrFail();
-            $sale->load('items');
-
-            if ($this->saleIsEditLocked($sale)) {
-                throw new InvalidArgumentException(
-                    'This sale cannot be deleted because it has linked customer payments or returns, or items have been returned. Remove those first.'
-                );
-            }
+            $sale->load(['items', 'payments', 'returns.items']);
 
             $customerId = (int) $sale->customer_id;
 
+            // Returns already put stock back for returned qty — only restore what is still sold.
             foreach ($sale->items as $existingItem) {
-                $qty = (float) $existingItem->quantity;
-                if ($qty <= 0) {
+                $restore = round(
+                    (float) $existingItem->quantity - (float) $existingItem->returned_quantity,
+                    4
+                );
+                if ($restore <= 0) {
                     continue;
                 }
                 $this->stockService->apply([
                     'product_variant_id' => $existingItem->product_variant_id,
                     'location_id' => $sale->location_id,
                     'type' => StockMovementType::Sale,
-                    'quantity_change' => $qty,
+                    'quantity_change' => $restore,
                     'unit' => $existingItem->unit,
-                    'quantity_in_unit' => $qty,
+                    'quantity_in_unit' => $restore,
                     'user' => $data['user'],
                     'notes' => 'Sale delete reverse '.$sale->reference_no,
                     'occurred_at' => $sale->sold_at,
@@ -352,6 +352,14 @@ class SaleService
                     'allow_negative' => false,
                 ]);
             }
+
+            foreach ($sale->returns as $salesReturn) {
+                /** @var SalesReturn $salesReturn */
+                $salesReturn->items()->delete();
+                $salesReturn->delete();
+            }
+
+            CustomerPayment::query()->where('sale_id', $sale->id)->delete();
 
             $sale->items()->delete();
             $sale->delete();
