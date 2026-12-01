@@ -161,6 +161,14 @@
     editStockBonus = {};
   }
 
+  function addEditStockBonus(variantId, qty) {
+    if (!variantId || !(qty > 0)) {
+      return;
+    }
+    var key = String(variantId);
+    editStockBonus[key] = (editStockBonus[key] || 0) + qty;
+  }
+
   function setEditStockBonusFromRecord(record) {
     clearEditStockBonus();
     if (!isSales() || !record) {
@@ -169,21 +177,34 @@
     var lines = Array.isArray(record.items) && record.items.length
       ? record.items
       : [{
-        product_variant_id: record.variant_id,
+        product_variant_id: record.variant_id || record.product_variant_id,
         quantity_raw: record.quantity_raw != null ? record.quantity_raw : record.quantity
       }];
     lines.forEach(function (line) {
       var variantId = line.product_variant_id || line.variant_id;
-      if (!variantId) {
-        return;
-      }
       var qty = line.quantity_raw != null ? num(line.quantity_raw) : num(line.quantity);
-      if (!(qty > 0)) {
-        return;
-      }
-      var key = String(variantId);
-      editStockBonus[key] = (editStockBonus[key] || 0) + qty;
+      addEditStockBonus(variantId, qty);
     });
+  }
+
+  // Capture from the form after prefill so variant IDs match the selects exactly.
+  function captureEditStockBonusFromForm() {
+    if (!isSales() || !(document.getElementById('tx-id') || {}).value) {
+      return;
+    }
+    clearEditStockBonus();
+    if (usesMultiLines()) {
+      lineNodes().forEach(function (lineEl) {
+        var variantId = (lineEl.querySelector('[data-line="variant"]') || {}).value || '';
+        var qty = num((lineEl.querySelector('[data-line="quantity"]') || {}).value);
+        addEditStockBonus(variantId, qty);
+      });
+      return;
+    }
+    addEditStockBonus(
+      (document.getElementById('tx-variant') || {}).value || '',
+      num((document.getElementById('tx-quantity') || {}).value)
+    );
   }
 
   function stockBonusFor(variantId) {
@@ -191,6 +212,10 @@
       return 0;
     }
     return num(editStockBonus[String(variantId)] || 0);
+  }
+
+  function editingSaleId() {
+    return isSales() ? ((document.getElementById('tx-id') || {}).value || '') : '';
   }
 
   function effectiveStock(variantId, locationId) {
@@ -801,7 +826,11 @@
       }
       seen[String(variantId)] = true;
 
-      if (global.MBMS_API && typeof global.MBMS_API.stockAtLocation === 'function') {
+      if (isSales() && global.MBMS_API && typeof global.MBMS_API.stockAtLocation === 'function') {
+        // Re-sync bonus once if edit opened but bonus map is empty (cached/stale edge cases).
+        if (editingSaleId() && stockBonusFor(variantId) <= 0) {
+          captureEditStockBonusFromForm();
+        }
         var available = effectiveStock(variantId, locationId);
         if (qty > Number(available.qty || 0) + 0.00001) {
           var place = available.location || 'this location';
@@ -1040,6 +1069,7 @@
     }
 
     syncTotals({ keepPaid: true });
+    captureEditStockBonusFromForm();
     updateStockHint();
     refreshAutocomplete();
   }
@@ -1049,7 +1079,14 @@
       return Promise.reject(new Error('Invoice id is required.'));
     }
     return global.MBMS_API.get(endpoint() + '/' + encodeURIComponent(id)).then(function (response) {
-      var record = global.MBMS_UTILS.unwrap(response.data) || response.data || {};
+      // Bridge already maps sales/{id}; only unwrap if the payload is still nested.
+      var record = response.data || {};
+      if (record && !Array.isArray(record.items) && record.data && typeof record.data === 'object') {
+        record = record.data;
+      }
+      if (global.MBMS_UTILS && typeof global.MBMS_UTILS.unwrap === 'function' && !record.id && !record.items) {
+        record = global.MBMS_UTILS.unwrap(response.data) || record;
+      }
       var partyId = isSales() ? record.customer_id : record.supplier_id;
       return warmLookups(partyId).then(function () {
         prefillFromRecord(record);
@@ -1678,6 +1715,9 @@
             document.getElementById('tx-date').value = todayIso();
           }
           syncTotals({ keepPaid: true });
+          if (editingSaleId()) {
+            captureEditStockBonusFromForm();
+          }
           updateStockHint();
         });
       }
