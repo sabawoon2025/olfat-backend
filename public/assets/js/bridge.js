@@ -1020,7 +1020,8 @@
       direction: qtyChange >= 0 ? 'in' : 'out',
       location: relName(row.location),
       location_id: sid(row.location_id || (row.location && row.location.id)),
-      reference: refType ? (refType + (row.reference_id ? ' #' + row.reference_id : '')) : (row.reference_no || '')
+      reference: refType ? (refType + (row.reference_id ? ' #' + row.reference_id : '')) : (row.reference_no || ''),
+      notes: row.notes || ''
     };
   }
 
@@ -1055,6 +1056,8 @@
       balance_before_raw: row.balance_before != null ? num(row.balance_before) : null,
       balance_after: row.balance_after != null ? moneyWithCurrency(row.balance_after, payCurrency) : '',
       balance_after_raw: row.balance_after != null ? num(row.balance_after) : null,
+      transaction_type: row.transaction_type || 'payment',
+      type: (row.transaction_type === 'credit' ? 'Credit' : 'Payment'),
       date: day(row.paid_at || row.date),
       description: row.notes || row.description || '',
       user: relName(row.user),
@@ -1244,6 +1247,8 @@
       amount: money(amount),
       amount_raw: amount,
       reason: row.notes || '',
+      sale_item_id: sid(item.sale_item_id || item.id),
+      item_id: sid(item.id),
       location: relName(row.location),
       location_id: sid(row.location_id || (row.location && row.location.id))
     };
@@ -1273,6 +1278,8 @@
       amount: money(amount),
       amount_raw: amount,
       reason: row.notes || '',
+      purchase_item_id: sid(item.purchase_item_id || item.id),
+      item_id: sid(item.id),
       location: relName(row.location),
       location_id: sid(row.location_id || (row.location && row.location.id))
     };
@@ -1500,17 +1507,28 @@
       body = tradeBody(body || {}, 'customer_id', 'sold_at');
     } else if (nextPath === 'sales' && verb === 'POST') {
       body = tradeBody(body || {}, 'customer_id', 'sold_at');
+    } else if (/^sales\/\d+$/.test(nextPath) && verb === 'PUT') {
+      body = tradeBody(body || {}, 'customer_id', 'sold_at');
+      delete body.payment_type;
+      delete body.reference_no;
+      delete body.total_amount;
+      delete body.remaining_amount;
     } else if (nextPath === 'purchases' && verb === 'POST') {
       body = tradeBody(body || {}, 'supplier_id', 'purchased_at');
+    } else if (/^purchases\/\d+$/.test(nextPath) && verb === 'PUT') {
+      body = tradeBody(body || {}, 'supplier_id', 'purchased_at');
+      delete body.reference_no;
+      delete body.total_amount;
+      delete body.remaining_amount;
     } else if (nextPath === 'sales' || nextPath === 'purchases' || nextPath === 'customers' || nextPath === 'suppliers' || nextPath === 'workers' || (nextPath === 'external-debts' && verb === 'GET')) {
       // home-expenses handled below so POST/PUT can map date → expense_date
       // external-debts POST is handled later so person → external_party_id can run
       if (verb === 'GET') {
         params.per_page = params.per_page || 200;
       }
-    } else if (nextPath === 'payments/customers') {
-      nextPath = 'customer-payments';
-      if (verb === 'POST') {
+    } else if (nextPath === 'payments/customers' || /^payments\/customers\/\d+$/.test(nextPath)) {
+      nextPath = nextPath.replace('payments/customers', 'customer-payments');
+      if (verb === 'POST' || verb === 'PUT') {
         body = {
           customer_id: idOnly(body.person_id || body.person),
           location_id: idOnly(body.location_id || body.location),
@@ -1518,14 +1536,15 @@
           sale_id: idOnly(body.sale_id || body.bill_id || body.bill),
           paid_at: body.date,
           notes: body.description || null,
-          currency: normalizeCurrency(body.currency)
+          currency: normalizeCurrency(body.currency),
+          transaction_type: body.transaction_type || 'payment'
         };
       } else {
         params.per_page = 200;
       }
-    } else if (nextPath === 'payments/suppliers') {
-      nextPath = 'supplier-payments';
-      if (verb === 'POST') {
+    } else if (nextPath === 'payments/suppliers' || /^payments\/suppliers\/\d+$/.test(nextPath)) {
+      nextPath = nextPath.replace('payments/suppliers', 'supplier-payments');
+      if (verb === 'POST' || verb === 'PUT') {
         body = {
           supplier_id: idOnly(body.person_id || body.person),
           location_id: idOnly(body.location_id || body.location),
@@ -1533,7 +1552,8 @@
           purchase_id: idOnly(body.purchase_id || body.bill_id || body.bill),
           paid_at: body.date,
           notes: body.description || null,
-          currency: normalizeCurrency(body.currency)
+          currency: normalizeCurrency(body.currency),
+          transaction_type: body.transaction_type || 'payment'
         };
       } else {
         params.per_page = 200;
@@ -1548,9 +1568,9 @@
     ) {
       // sales-returns / purchase-returns POST are handled below so items[] is mapped
       params.per_page = params.per_page || 100;
-    } else if (nextPath === 'damaged-stock') {
-      nextPath = 'damaged-stocks';
-      if (verb === 'POST') {
+    } else if (nextPath === 'damaged-stock' || /^damaged-stock\/\d+$/.test(nextPath)) {
+      nextPath = nextPath.replace('damaged-stock', 'damaged-stocks');
+      if (verb === 'POST' || verb === 'PUT') {
         body = {
           product_variant_id: idOnly(body.variant_id || body.variant || body.product_variant_id),
           location_id: idOnly(body.location_id || body.location),
@@ -1560,10 +1580,21 @@
           damaged_at: body.date || null,
           notes: body.notes || null
         };
+        if (verb === 'PUT') {
+          delete body.product_variant_id;
+          delete body.location_id;
+        }
       } else {
         params.per_page = 100;
       }
-    } else if (nextPath === 'sales-returns' && verb === 'POST') {
+    } else if (/^stock\/adjustments\/\d+$/.test(nextPath) && verb === 'PUT') {
+      body = {
+        quantity_change: num(body.quantity_change),
+        quantity_in_unit: body.quantity_in_unit != null ? num(body.quantity_in_unit) : null,
+        notes: body.notes || null,
+        occurred_at: body.date || body.occurred_at || null
+      };
+    } else if ((nextPath === 'sales-returns' || /^sales-returns\/\d+$/.test(nextPath)) && (verb === 'POST' || verb === 'PUT')) {
       var sale = findNamed(global.MBMS_MOCK && global.MBMS_MOCK.sales, body.sale_id);
       var saleItemId = idOnly(body.sale_item_id || body.item_id);
       var saleItem = sale && (sale.items || []).filter(function (line) {
@@ -1586,7 +1617,7 @@
           quantity: num(body.quantity)
         }]
       };
-    } else if (nextPath === 'purchase-returns' && verb === 'POST') {
+    } else if ((nextPath === 'purchase-returns' || /^purchase-returns\/\d+$/.test(nextPath)) && (verb === 'POST' || verb === 'PUT')) {
       var purchase = findNamed(global.MBMS_MOCK && global.MBMS_MOCK.purchases, body.purchase_id);
       var purchaseItemId = idOnly(body.purchase_item_id || body.item_id);
       var purchaseItem = purchase && (purchase.items || []).filter(function (line) {
@@ -1637,6 +1668,15 @@
         amount: num(body.amount),
         paid_at: body.date || null,
         notes: body.description || body.notes || null
+      };
+    } else if (/^external-debts\/\d+$/.test(nextPath) && verb === 'PUT') {
+      // Omit notes on edit unless UI sent them — avoid wiping existing notes with null.
+      body = {
+        direction: body.direction,
+        reason: body.reason,
+        original_amount: num(body.original_amount),
+        opened_at: body.date || null,
+        currency: normalizeCurrency(body.currency)
       };
     } else if (nextPath === 'home-expenses' || /^home-expenses\/\d+$/.test(nextPath)) {
       if (verb === 'POST' || verb === 'PUT') {

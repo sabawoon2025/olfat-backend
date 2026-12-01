@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\PaymentTransactionType;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -19,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'paid_at',
     'notes',
     'currency',
+    'transaction_type',
 ])]
 class CustomerPayment extends Model
 {
@@ -27,6 +29,7 @@ class CustomerPayment extends Model
     protected function casts(): array
     {
         return [
+            'transaction_type' => PaymentTransactionType::class,
             'amount' => 'decimal:2',
             'balance_before' => 'decimal:2',
             'balance_after' => 'decimal:2',

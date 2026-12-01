@@ -113,4 +113,60 @@ class ExternalDebtService
             return $payment->load(['debt.party', 'location', 'user']);
         });
     }
+
+    /**
+     * @param  array{
+     *     reason?:string,
+     *     original_amount?:float|string,
+     *     notes?:string|null,
+     *     opened_at?:\DateTimeInterface|string|null,
+     *     currency?:string|null,
+     *     direction?:string
+     * }  $data
+     */
+    public function update(ExternalDebt $debt, array $data): ExternalDebt
+    {
+        $original = array_key_exists('original_amount', $data)
+            ? round((float) $data['original_amount'], 2)
+            : round((float) $debt->original_amount, 2);
+
+        if ($original <= 0) {
+            throw new InvalidArgumentException('original_amount must be greater than zero.');
+        }
+
+        $paid = round((float) $debt->paid_amount, 2);
+        if ($original < $paid) {
+            throw new InvalidArgumentException('original_amount cannot be less than the total paid on this debt.');
+        }
+
+        $currency = CurrencyGuard::normalize($data['currency'] ?? $debt->currency);
+        $direction = isset($data['direction'])
+            ? ExternalDebtDirection::from($data['direction'])
+            : $debt->direction;
+
+        $remaining = round($original - $paid, 2);
+
+        $debt->fill([
+            'reason' => $data['reason'] ?? $debt->reason,
+            'original_amount' => $original,
+            'remaining_amount' => $remaining,
+            'notes' => array_key_exists('notes', $data) ? $data['notes'] : $debt->notes,
+            'opened_at' => $data['opened_at'] ?? $debt->opened_at,
+            'currency' => $currency,
+            'direction' => $direction,
+            'status' => $remaining <= 0 ? 'closed' : 'open',
+        ]);
+        $debt->save();
+
+        return $debt->load(['party', 'location', 'user', 'payments']);
+    }
+
+    public function destroy(ExternalDebt $debt): void
+    {
+        DB::transaction(function () use ($debt) {
+            $debt = ExternalDebt::query()->whereKey($debt->id)->lockForUpdate()->firstOrFail();
+            ExternalDebtPayment::query()->where('external_debt_id', $debt->id)->delete();
+            $debt->delete();
+        });
+    }
 }

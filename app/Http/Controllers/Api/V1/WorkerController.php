@@ -67,11 +67,16 @@ class WorkerController extends Controller
 
     public function destroy(Worker $worker): JsonResponse
     {
-        // Hard delete fails when worker_payments exist (FK restrict). Match
-        // customers/suppliers: deactivate so payment history stays intact.
-        $worker->is_active = false;
-        $worker->save();
+        if ($worker->payments()->count() > 0) {
+            return ApiResponse::error(
+                'This worker cannot be deleted because they have payment records. Deactivate instead.',
+                null,
+                422
+            );
+        }
 
-        return ApiResponse::success($worker->fresh(), 'Worker deactivated');
+        $worker->delete();
+
+        return ApiResponse::success(null, 'Worker deleted');
     }
 }

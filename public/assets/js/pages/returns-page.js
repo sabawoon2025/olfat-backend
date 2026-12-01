@@ -5,6 +5,7 @@
   'use strict';
 
   var currentKind = 'sale';
+  var editReturnQtyBonus = 0;
 
   function num(value) {
     var n = Number(String(value == null ? '' : value).replace(/,/g, '').trim());
@@ -63,6 +64,43 @@
       return (global.MBMS_MOCK && global.MBMS_MOCK.purchaseReturns) || [];
     }
     return (global.MBMS_MOCK && global.MBMS_MOCK.returns) || [];
+  }
+
+  function findReturn(id) {
+    return returnRows().filter(function (row) {
+      return String(row.id) === String(id);
+    })[0] || null;
+  }
+
+  function setReturnFormLocked(locked) {
+    ['ret-kind', 'ret-sale', 'ret-purchase'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) {
+        el.disabled = !!locked;
+      }
+    });
+  }
+
+  function ensureDocOption(selectId, docId, label) {
+    var select = document.getElementById(selectId);
+    if (!select || !docId) {
+      return;
+    }
+    var has = Array.prototype.some.call(select.options, function (opt) {
+      return String(opt.value) === String(docId);
+    });
+    if (!has) {
+      var opt = document.createElement('option');
+      opt.value = String(docId);
+      opt.textContent = label || ('#' + docId);
+      select.appendChild(opt);
+    }
+    select.value = String(docId);
+  }
+
+  function returnableWithBonus(item) {
+    var base = item ? itemReturnable(item) : 0;
+    return base + (editReturnQtyBonus > 0 ? editReturnQtyBonus : 0);
   }
 
   function endpoint() {
@@ -236,14 +274,25 @@
     refreshAutocomplete();
   }
 
-  function fillItemSelect(doc) {
+  function fillItemSelect(doc, forceItemId) {
     var select = document.getElementById('ret-item');
     var items = docItems(doc).filter(function (item) {
       return itemReturnable(item) > 0.00001;
     });
+    if (forceItemId && doc) {
+      var forced = docItems(doc).filter(function (item) {
+        return String(item.id) === String(forceItemId);
+      })[0];
+      if (forced && !items.some(function (it) {
+        return String(it.id) === String(forceItemId);
+      })) {
+        items.unshift(forced);
+      }
+    }
     if (!items.length && doc) {
       items = docItems(doc);
     }
+    var defaultId = forceItemId || (items[0] ? items[0].id : '');
     global.MBMS_RECORDS.fillSelect(
       select,
       items,
@@ -253,7 +302,7 @@
           (row.variant ? ' · ' + row.variant : '') +
           ' · returnable ' + formatQty(itemReturnable(row));
       },
-      items[0] ? items[0].id : '',
+      defaultId,
       items.length ? 'Select item' : 'No items'
     );
   }
@@ -261,7 +310,7 @@
   function updatePreview() {
     var item = selectedItem();
     var qty = num((document.getElementById('ret-quantity') || {}).value);
-    var returnable = item ? itemReturnable(item) : num((document.getElementById('ret-returnable') || {}).value);
+    var returnable = item ? returnableWithBonus(item) : num((document.getElementById('ret-returnable') || {}).value);
     var unitPrice = item
       ? (item.unit_price_raw != null ? num(item.unit_price_raw) : num(item.unit_price))
       : num((document.getElementById('ret-unit-price') || {}).value);
@@ -353,8 +402,9 @@
       return;
     }
 
-    var returnable = itemReturnable(item);
+    var returnable = returnableWithBonus(item);
     var unitPrice = item.unit_price_raw != null ? num(item.unit_price_raw) : num(item.unit_price);
+    var editing = !!((document.getElementById('ret-id') || {}).value);
 
     document.getElementById('ret-product').value = item.product || '';
     document.getElementById('ret-variant').value = item.variant || '';
@@ -365,9 +415,11 @@
     document.getElementById('ret-purchase-item-id').value = kind === 'purchase' ? String(item.id || '') : '';
 
     var qtyInput = document.getElementById('ret-quantity');
-    if (qtyInput && (!qtyInput.value || num(qtyInput.value) > returnable)) {
+    if (qtyInput && !editing && (!qtyInput.value || num(qtyInput.value) > returnable)) {
       qtyInput.value = returnable > 0 ? formatQty(returnable) : '';
-      qtyInput.max = returnable > 0 ? String(returnable) : '';
+    }
+    if (qtyInput && returnable > 0) {
+      qtyInput.max = String(returnable);
     }
     updatePreview();
   }
@@ -457,8 +509,77 @@
         }
       },
       { key: 'reason' },
-      { key: 'location' }
+      { key: 'location' },
+      {
+        render: function (row) {
+          return global.MBMS_RECORDS.actionButton(
+            { 'data-edit-return': row.id },
+            'Edit',
+            'bi-pencil'
+          );
+        }
+      }
     ]);
+  }
+
+  function openEditReturn(id) {
+    var row = findReturn(id);
+    if (!row) {
+      return;
+    }
+    var kind = row.kind || (row.purchase_id ? 'purchase' : 'sale');
+    editReturnQtyBonus = row.quantity_raw != null ? num(row.quantity_raw) : num(row.quantity);
+    warmDocs().then(function () {
+      setKind(kind);
+      fillLookups();
+      if (kind === 'purchase') {
+        ensureDocOption('ret-purchase', row.purchase_id, row.original_ref);
+      } else {
+        ensureDocOption('ret-sale', row.sale_id, row.original_ref);
+      }
+      syncFormKind();
+      var itemId = kind === 'purchase'
+        ? (row.purchase_item_id || row.item_id)
+        : (row.sale_item_id || row.item_id);
+      var doc = selectedDoc();
+      fillItemSelect(doc, itemId);
+      if (itemId) {
+        document.getElementById('ret-item').value = String(itemId);
+      }
+      if (doc) {
+        document.getElementById('ret-party').value = kind === 'purchase'
+          ? (doc.supplier || '')
+          : (doc.customer || '');
+        if (doc.location_id) {
+          document.getElementById('ret-location').value = String(doc.location_id);
+        }
+      } else {
+        document.getElementById('ret-party').value = row.party || '';
+        if (row.location_id) {
+          document.getElementById('ret-location').value = String(row.location_id);
+        }
+      }
+      fillItemFields();
+      document.getElementById('ret-id').value = row.id;
+      document.getElementById('ret-quantity').value = formatQty(
+        row.quantity_raw != null ? row.quantity_raw : row.quantity
+      );
+      document.getElementById('ret-date').value = row.date || todayIso();
+      document.getElementById('ret-reason').value = row.reason || '';
+      if (kind === 'sale') {
+        document.getElementById('ret-sale-item-id').value = itemId ? String(itemId) : '';
+      } else {
+        document.getElementById('ret-purchase-item-id').value = itemId ? String(itemId) : '';
+      }
+      setReturnFormLocked(true);
+      global.MBMS_UTILS.setIconHeading(
+        document.getElementById('ret-modal-title'),
+        'bi-pencil',
+        kind === 'purchase' ? 'Edit purchase return' : 'Edit sales return'
+      );
+      updatePreview();
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('retModal')).show();
+    });
   }
 
   function load() {
@@ -488,6 +609,9 @@
     if (!form) {
       return;
     }
+    document.getElementById('ret-id').value = '';
+    editReturnQtyBonus = 0;
+    setReturnFormLocked(false);
     var date = document.getElementById('ret-date');
     if (date) {
       date.value = todayIso();
@@ -495,6 +619,11 @@
     syncFormKind();
     fillDocFields();
     document.getElementById('ret-qty-error').hidden = true;
+    global.MBMS_UTILS.setIconHeading(
+      document.getElementById('ret-modal-title'),
+      'bi-arrow-return-left',
+      currentKind === 'purchase' ? 'Record purchase return' : 'Record sales return'
+    );
   }
 
   global.MBMS_PAGE = {
@@ -534,7 +663,18 @@
         }
       });
 
-      document.getElementById('retModal').addEventListener('show.bs.modal', function () {
+      document.getElementById('retModal').addEventListener('show.bs.modal', function (event) {
+        var trigger = event.relatedTarget;
+        if (trigger && trigger.id === 'open-return-modal') {
+          document.getElementById('ret-id').value = '';
+          editReturnQtyBonus = 0;
+          setReturnFormLocked(false);
+          global.MBMS_UTILS.setIconHeading(
+            document.getElementById('ret-modal-title'),
+            'bi-arrow-return-left',
+            currentKind === 'purchase' ? 'Record purchase return' : 'Record sales return'
+          );
+        }
         var kindSelect = document.getElementById('ret-kind');
         if (kindSelect) {
           kindSelect.value = currentKind;
@@ -543,6 +683,13 @@
         fillLookups();
         if (!(document.getElementById('ret-date') || {}).value) {
           document.getElementById('ret-date').value = todayIso();
+        }
+      });
+
+      document.getElementById('ret-body').addEventListener('click', function (event) {
+        var btn = event.target.closest('[data-edit-return]');
+        if (btn) {
+          openEditReturn(btn.getAttribute('data-edit-return'));
         }
       });
 
@@ -563,7 +710,7 @@
         var returnable = num(values.returnable);
         var item = selectedItem();
         if (item) {
-          returnable = itemReturnable(item);
+          returnable = returnableWithBonus(item);
         }
         if (!form.checkValidity()) {
           form.classList.add('was-validated');
@@ -612,15 +759,21 @@
           location: values.location,
           location_id: values.location
         };
-        global.MBMS_RECORDS.submitOrMock('post', path, record).then(function (result) {
+        var editId = values.id;
+        var method = editId ? 'put' : 'post';
+        var submitPath = path + (editId ? '/' + editId : '');
+
+        global.MBMS_RECORDS.submitOrMock(method, submitPath, record).then(function (result) {
           global.MBMS_UI.notify({
             type: result.source === 'api' ? 'success' : 'warning',
             message: result.source === 'api'
-              ? 'Return saved. Stock and balances updated by Laravel.'
+              ? (editId ? 'Return updated.' : 'Return saved. Stock and balances updated by Laravel.')
               : 'API not connected. Sample return only.'
           });
           form.reset();
           form.classList.remove('was-validated');
+          editReturnQtyBonus = 0;
+          setReturnFormLocked(false);
           bootstrap.Modal.getOrCreateInstance(document.getElementById('retModal')).hide();
           setKind(kind);
           return warmDocs().then(load);

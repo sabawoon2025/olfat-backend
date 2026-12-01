@@ -382,10 +382,51 @@
     var form = document.getElementById('debt-form');
     form.reset();
     form.classList.remove('was-validated');
+    document.getElementById('debt-id').value = '';
+    var personEl = document.getElementById('debt-person');
+    if (personEl) {
+      personEl.readOnly = false;
+      personEl.disabled = false;
+    }
+    var paidEl = document.getElementById('debt-paid');
+    if (paidEl) {
+      paidEl.readOnly = false;
+      paidEl.disabled = false;
+    }
     document.getElementById('debt-paid').value = '0';
     document.getElementById('debt-date').value = todayIso();
     global.MBMS_RECORDS.fillWorkLocation(document.getElementById('debt-location'));
+    global.MBMS_UTILS.setIconHeading(document.getElementById('debt-modal-title'), 'bi-plus-lg', 'Add record');
     updateDebtRemaining();
+  }
+
+  function openEditDebt() {
+    var record = findRecord(global.MBMS_RECORDS.queryParam('id'));
+    if (!record) {
+      return;
+    }
+    document.getElementById('debt-id').value = record.id;
+    document.getElementById('debt-person').value = record.person || '';
+    document.getElementById('debt-person').readOnly = true;
+    document.getElementById('debt-direction').value = record.direction || '';
+    document.getElementById('debt-currency').value = String(record.currency || 'AFN').toUpperCase();
+    document.getElementById('debt-original').value = record.original_amount_raw != null
+      ? String(record.original_amount_raw)
+      : '';
+    document.getElementById('debt-paid').value = record.paid_received_raw != null
+      ? String(record.paid_received_raw)
+      : '0';
+    document.getElementById('debt-paid').readOnly = true;
+    document.getElementById('debt-reason').value = record.reason || record.notes || '';
+    document.getElementById('debt-date').value = record.date || todayIso();
+    var locEl = document.getElementById('debt-location');
+    if (locEl) {
+      locEl.value = record.location_id || record.location || '';
+      locEl.disabled = true;
+    }
+    updateDebtRemaining();
+    global.MBMS_UTILS.setIconHeading(document.getElementById('debt-modal-title'), 'bi-pencil', 'Edit record');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('debtModal')).show();
   }
 
   function resetPayForm() {
@@ -425,13 +466,35 @@
         updatePayPreview(findRecord(global.MBMS_RECORDS.queryParam('id')));
       });
 
-      document.getElementById('debtModal').addEventListener('show.bs.modal', function () {
+      document.getElementById('debtModal').addEventListener('show.bs.modal', function (event) {
+        var trigger = event.relatedTarget;
+        if (trigger && trigger.id === 'open-debt-modal') {
+          document.getElementById('debt-id').value = '';
+          var personEl = document.getElementById('debt-person');
+          if (personEl) {
+            personEl.readOnly = false;
+            personEl.disabled = false;
+          }
+          var paidEl = document.getElementById('debt-paid');
+          if (paidEl) {
+            paidEl.readOnly = false;
+            paidEl.disabled = false;
+            paidEl.value = '0';
+          }
+          var locEl = document.getElementById('debt-location');
+          if (locEl) {
+            locEl.disabled = false;
+          }
+          global.MBMS_UTILS.setIconHeading(document.getElementById('debt-modal-title'), 'bi-plus-lg', 'Add record');
+        }
         if (!(document.getElementById('debt-date') || {}).value) {
           document.getElementById('debt-date').value = todayIso();
         }
         global.MBMS_RECORDS.fillWorkLocation(document.getElementById('debt-location'));
         updateDebtRemaining();
       });
+
+      document.getElementById('edit-debt-btn').addEventListener('click', openEditDebt);
 
       document.getElementById('payModal').addEventListener('show.bs.modal', function () {
         if (!(document.getElementById('pay-date') || {}).value) {
@@ -475,27 +538,38 @@
             };
           }
 
+          var editId = values.id;
           var record = {
             person: String(values.person || '').trim(),
             direction: values.direction,
             reason: values.reason,
             original_amount: original,
-            paid_received: paid,
             currency: values.currency === 'USD' ? 'USD' : 'AFN',
             date: values.date || todayIso(),
             location: values.location,
             location_id: values.location
           };
+          if (!editId) {
+            record.paid_received = paid;
+          }
 
-          return global.MBMS_RECORDS.submitOrMock('post', 'external-debts', record).then(function (result) {
+          var method = editId ? 'put' : 'post';
+          var path = 'external-debts' + (editId ? '/' + editId : '');
+
+          return global.MBMS_RECORDS.submitOrMock(method, path, record).then(function (result) {
             global.MBMS_UI.notify({
               type: result.source === 'api' ? 'success' : 'warning',
-              message: result.source === 'api' ? 'Record saved.' : 'API not connected. Sample record only.'
+              message: result.source === 'api'
+                ? (editId ? 'Record updated.' : 'Record saved.')
+                : 'API not connected. Sample record only.'
             });
-            document.getElementById('debt-form').reset();
+            resetDebtForm();
             bootstrap.Modal.getOrCreateInstance(document.getElementById('debtModal')).hide();
             if (global.MBMS_API.invalidateCaches) {
               global.MBMS_API.invalidateCaches(['externalDebts', 'parties', 'externalDebtPayments']);
+            }
+            if (editId) {
+              return load();
             }
             var savedId = (result.data && result.data.id) || record.id;
             global.location.search = '?id=' + encodeURIComponent(savedId);
@@ -552,6 +626,26 @@
             return load();
           });
         }
+      });
+
+      document.getElementById('delete-debt-btn').addEventListener('click', function () {
+        var debtId = global.MBMS_RECORDS.queryParam('id');
+        if (!debtId || !window.confirm('Delete this external debt and all its payments?')) {
+          return;
+        }
+        global.MBMS_API.delete('external-debts/' + debtId).then(function () {
+          global.MBMS_UI.notify({ type: 'success', message: 'External debt deleted.' });
+          if (global.MBMS_API.invalidateCaches) {
+            global.MBMS_API.invalidateCaches(['externalDebts', 'externalDebtPayments']);
+          }
+          global.MBMS_RECORDS.setQuery({});
+          load();
+        }).catch(function (error) {
+          global.MBMS_UI.notify({
+            type: 'danger',
+            message: global.MBMS_UTILS.getErrorMessage(error, 'Could not delete external debt.')
+          });
+        });
       });
 
       if (!(document.getElementById('debt-date') || {}).value) {

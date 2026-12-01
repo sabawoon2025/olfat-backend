@@ -62,11 +62,13 @@
               <th>Ref</th>
               <th id="pay-person-col">Customer</th>
               <th>Bill</th>
+              <th>Type</th>
               <th>Amount</th>
               <th>Balance after</th>
               <th>Note</th>
               <th>Location</th>
               <th>By</th>
+              <th></th>
             </tr>
           </thead>
           <tbody id="pay-list-body"></tbody>
@@ -79,6 +81,7 @@
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
       <div class="modal-content mbms-payment-modal">
         <form id="pay-form" novalidate>
+          <input type="hidden" id="pay-id" name="id" value="">
           <div class="modal-header">
             <h2 class="modal-title h5" id="pay-modal-title"><i class="bi bi-cash-coin" aria-hidden="true"></i> New payment</h2>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -113,6 +116,15 @@
             <div class="mbms-form-section is-payment">
               <div class="mbms-form-section-title"><i class="bi bi-wallet2" aria-hidden="true"></i> Payment</div>
               <div class="row g-2">
+                <div class="col-md-6">
+                  <div class="mbms-field mb-0">
+                    <label class="form-label" for="pay-type">Type</label>
+                    <select class="form-select" id="pay-type" name="transaction_type" required>
+                      <option value="payment" selected>Payment</option>
+                      <option value="credit">Credit</option>
+                    </select>
+                  </div>
+                </div>
                 <div class="col-md-6">
                   <div class="mbms-field mb-0">
                     <label class="form-label" for="pay-currency">Currency</label>

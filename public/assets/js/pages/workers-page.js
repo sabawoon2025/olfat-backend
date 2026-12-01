@@ -186,7 +186,13 @@
         },
         {
           render: function (row) {
-            return global.MBMS_RECORDS.actionButton('?id=' + encodeURIComponent(row.id), 'Open', 'bi-box-arrow-up-right');
+            return global.MBMS_RECORDS.actionButton('?id=' + encodeURIComponent(row.id), 'Open', 'bi-box-arrow-up-right') +
+              ' ' + global.MBMS_RECORDS.actionButton(
+                { 'data-delete-worker': row.id },
+                'Delete',
+                'bi-trash',
+                'btn-outline-danger'
+              );
           }
         }
       ]);
@@ -415,6 +421,29 @@
           renderMonthly();
         });
       }
+
+      document.getElementById('worker-list-body').addEventListener('click', function (event) {
+        var deleteBtn = event.target.closest('[data-delete-worker]');
+        if (!deleteBtn) {
+          return;
+        }
+        var workerId = deleteBtn.getAttribute('data-delete-worker');
+        if (!workerId || !window.confirm('Delete this worker? This cannot be undone.')) {
+          return;
+        }
+        global.MBMS_API.delete('workers/' + workerId).then(function () {
+          global.MBMS_UI.notify({ type: 'success', message: 'Worker deleted.' });
+          if (global.MBMS_API.invalidateCaches) {
+            global.MBMS_API.invalidateCaches(['workers']);
+          }
+          renderList();
+        }).catch(function (error) {
+          global.MBMS_UI.notify({
+            type: 'danger',
+            message: global.MBMS_UTILS.getErrorMessage(error, 'Could not delete worker.')
+          });
+        });
+      });
 
       document.getElementById('workerModal').addEventListener('show.bs.modal', function () {
         document.getElementById('worker-form').classList.remove('was-validated');

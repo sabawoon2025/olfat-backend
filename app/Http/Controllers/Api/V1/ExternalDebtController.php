@@ -111,4 +111,53 @@ class ExternalDebtController extends Controller
 
         return ApiResponse::success($payment, 'External debt payment recorded', 201);
     }
+
+    public function update(Request $request, ExternalDebt $externalDebt): JsonResponse
+    {
+        $data = $request->validate([
+            'direction' => ['sometimes', 'required', Rule::in(ExternalDebtDirection::values())],
+            'reason' => ['sometimes', 'required', 'string', 'max:255'],
+            'original_amount' => ['sometimes', 'required', 'numeric', 'gt:0'],
+            'opened_at' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string'],
+            'currency' => ['nullable', 'string', Rule::in(Currency::values())],
+        ]);
+
+        try {
+            ProvinceScope::assertSameProvince(
+                $request->user(),
+                (int) $externalDebt->location_id,
+                'You can only edit debts from your own province.'
+            );
+
+            $debt = $this->debtService->update($externalDebt, $data);
+        } catch (InvalidArgumentException $e) {
+            return ApiResponse::error($e->getMessage(), null, 422);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('External debt could not be updated.', null, 500);
+        }
+
+        return ApiResponse::success($debt, 'External debt updated');
+    }
+
+    public function destroy(Request $request, ExternalDebt $externalDebt): JsonResponse
+    {
+        try {
+            ProvinceScope::assertSameProvince(
+                $request->user(),
+                (int) $externalDebt->location_id,
+                'You can only delete debts from your own province.'
+            );
+
+            $this->debtService->destroy($externalDebt);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('External debt could not be deleted.', null, 500);
+        }
+
+        return ApiResponse::success(null, 'External debt deleted');
+    }
 }

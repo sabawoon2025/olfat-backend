@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Payment\StoreSupplierPaymentRequest;
+use App\Http\Requests\Payment\UpdateSupplierPaymentRequest;
 use App\Models\SupplierPayment;
 use App\Services\Payment\SupplierPaymentService;
 use App\Support\ApiResponse;
@@ -15,9 +16,7 @@ use Throwable;
 
 class SupplierPaymentController extends Controller
 {
-    public function __construct(private readonly SupplierPaymentService $paymentService)
-    {
-    }
+    public function __construct(private readonly SupplierPaymentService $paymentService) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -60,5 +59,23 @@ class SupplierPaymentController extends Controller
         return ApiResponse::success(
             $supplierPayment->load(['supplier', 'location', 'user', 'purchase'])
         );
+    }
+
+    public function update(UpdateSupplierPaymentRequest $request, SupplierPayment $supplierPayment): JsonResponse
+    {
+        try {
+            $payment = $this->paymentService->update($supplierPayment, [
+                ...$request->validated(),
+                'user' => $request->user(),
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return ApiResponse::error($e->getMessage(), null, 422);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('Supplier payment could not be updated.', null, 500);
+        }
+
+        return ApiResponse::success($payment, 'Supplier payment updated');
     }
 }

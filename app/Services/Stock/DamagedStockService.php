@@ -66,4 +66,70 @@ class DamagedStockService
             return $record->load(['variant.product', 'location', 'user']);
         });
     }
+
+    /**
+     * @param  array{
+     *     quantity?:float|string,
+     *     unit?:string|null,
+     *     reason?:string,
+     *     damaged_at?:\DateTimeInterface|string|null,
+     *     notes?:string|null,
+     *     user:User
+     * }  $data
+     */
+    public function update(DamagedStock $record, array $data): DamagedStock
+    {
+        return DB::transaction(function () use ($record, $data) {
+            $record = DamagedStock::query()->whereKey($record->id)->lockForUpdate()->firstOrFail();
+            $oldQuantity = (float) $record->quantity;
+
+            $quantity = round((float) ($data['quantity'] ?? $record->quantity), 4);
+            if ($quantity <= 0) {
+                throw new InvalidArgumentException('Damaged quantity must be greater than zero.');
+            }
+
+            if ($oldQuantity > 0) {
+                $this->stockService->apply([
+                    'product_variant_id' => $record->product_variant_id,
+                    'location_id' => $record->location_id,
+                    'type' => StockMovementType::Damage,
+                    'quantity_change' => $oldQuantity,
+                    'unit' => $record->unit,
+                    'quantity_in_unit' => $oldQuantity,
+                    'user' => $data['user'],
+                    'notes' => 'Damage edit reverse '.$record->reference_no,
+                    'occurred_at' => $record->damaged_at,
+                    'reference_type' => DamagedStock::class,
+                    'reference_id' => $record->id,
+                    'allow_negative' => false,
+                ]);
+            }
+
+            $record->fill([
+                'quantity' => $quantity,
+                'unit' => $data['unit'] ?? $record->unit,
+                'reason' => $data['reason'] ?? $record->reason,
+                'damaged_at' => $data['damaged_at'] ?? $record->damaged_at,
+                'notes' => array_key_exists('notes', $data) ? $data['notes'] : $record->notes,
+            ]);
+            $record->save();
+
+            $this->stockService->apply([
+                'product_variant_id' => $record->product_variant_id,
+                'location_id' => $record->location_id,
+                'type' => StockMovementType::Damage,
+                'quantity_change' => -1 * $quantity,
+                'unit' => $record->unit,
+                'quantity_in_unit' => $quantity,
+                'user' => $data['user'],
+                'notes' => 'Damage '.$record->reference_no.': '.$record->reason,
+                'occurred_at' => $record->damaged_at,
+                'reference_type' => DamagedStock::class,
+                'reference_id' => $record->id,
+                'allow_negative' => false,
+            ]);
+
+            return $record->load(['variant.product', 'location', 'user']);
+        });
+    }
 }

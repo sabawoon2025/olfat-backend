@@ -265,6 +265,11 @@
             { 'data-edit-expense': row.id },
             'Edit',
             'bi-pencil'
+          ) + ' ' + global.MBMS_RECORDS.actionButton(
+            { 'data-delete-expense': row.id },
+            'Delete',
+            'bi-trash',
+            'btn-outline-danger'
           );
         }
       }
@@ -338,10 +343,31 @@
 
       document.getElementById('add-expense').addEventListener('click', openCreate);
       document.getElementById('exp-body').addEventListener('click', function (event) {
-        var button = event.target.closest('[data-edit-expense]');
-        if (button) {
-          openEdit(button.getAttribute('data-edit-expense'));
+        var editBtn = event.target.closest('[data-edit-expense]');
+        if (editBtn) {
+          openEdit(editBtn.getAttribute('data-edit-expense'));
+          return;
         }
+        var deleteBtn = event.target.closest('[data-delete-expense]');
+        if (!deleteBtn) {
+          return;
+        }
+        var id = deleteBtn.getAttribute('data-delete-expense');
+        if (!id || !window.confirm('Delete this home expense?')) {
+          return;
+        }
+        global.MBMS_API.delete('home-expenses/' + id).then(function () {
+          global.MBMS_UI.notify({ type: 'success', message: 'Expense deleted.' });
+          if (global.MBMS_API.invalidateCaches) {
+            global.MBMS_API.invalidateCaches(['homeExpenses']);
+          }
+          load();
+        }).catch(function (error) {
+          global.MBMS_UI.notify({
+            type: 'danger',
+            message: global.MBMS_UTILS.getErrorMessage(error, 'Could not delete expense.')
+          });
+        });
       });
 
       document.getElementById('exp-category').addEventListener('change', function () {

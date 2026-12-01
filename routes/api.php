@@ -59,6 +59,7 @@ Route::prefix('v1')->group(function () {
             Route::put('/settings', [SettingController::class, 'bulkUpdate']);
             Route::put('/settings/{key}', [SettingController::class, 'update'])->where('key', '.*');
             Route::post('/stock/adjustments', [StockController::class, 'adjust']);
+            Route::put('/stock/adjustments/{movement}', [StockController::class, 'updateAdjustment']);
             Route::get('/audit-logs', [AuditLogController::class, 'index']);
         });
 
@@ -67,19 +68,19 @@ Route::prefix('v1')->group(function () {
         Route::apiResource('suppliers', SupplierController::class);
         Route::apiResource('products', ProductController::class);
         Route::apiResource('product-variants', ProductVariantController::class);
-        Route::apiResource('purchases', PurchaseController::class)->only(['index', 'store', 'show']);
-        Route::apiResource('sales', SaleController::class)->only(['index', 'store', 'show']);
-        Route::apiResource('customer-payments', CustomerPaymentController::class)->only(['index', 'store', 'show']);
-        Route::apiResource('supplier-payments', SupplierPaymentController::class)->only(['index', 'store', 'show']);
-        Route::apiResource('sales-returns', SalesReturnController::class)->only(['index', 'store', 'show']);
-        Route::apiResource('purchase-returns', PurchaseReturnController::class)->only(['index', 'store', 'show']);
-        Route::apiResource('damaged-stocks', DamagedStockController::class)->only(['index', 'store', 'show']);
+        Route::apiResource('purchases', PurchaseController::class)->only(['index', 'store', 'show', 'update']);
+        Route::apiResource('sales', SaleController::class)->only(['index', 'store', 'show', 'update']);
+        Route::apiResource('customer-payments', CustomerPaymentController::class)->only(['index', 'store', 'show', 'update']);
+        Route::apiResource('supplier-payments', SupplierPaymentController::class)->only(['index', 'store', 'show', 'update']);
+        Route::apiResource('sales-returns', SalesReturnController::class)->only(['index', 'store', 'show', 'update']);
+        Route::apiResource('purchase-returns', PurchaseReturnController::class)->only(['index', 'store', 'show', 'update']);
+        Route::apiResource('damaged-stocks', DamagedStockController::class)->only(['index', 'store', 'show', 'update']);
 
         Route::apiResource('workers', WorkerController::class);
         Route::apiResource('worker-payments', WorkerPaymentController::class)->only(['index', 'store', 'show']);
 
         Route::apiResource('external-parties', ExternalPartyController::class);
-        Route::apiResource('external-debts', ExternalDebtController::class)->only(['index', 'store', 'show']);
+        Route::apiResource('external-debts', ExternalDebtController::class)->only(['index', 'store', 'show', 'update', 'destroy']);
         Route::post('external-debts/{external_debt}/payments', [ExternalDebtController::class, 'storePayment']);
 
         Route::get('home-expenses/categories', [HomeExpenseController::class, 'categories']);

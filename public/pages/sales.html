@@ -71,8 +71,9 @@
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable mbms-sale-dialog">
       <div class="modal-content mbms-sale-modal">
         <form id="tx-form" novalidate>
+          <input type="hidden" id="tx-id" name="id" value="">
           <div class="modal-header">
-            <h2 class="modal-title h5"><i class="bi bi-cart-plus" aria-hidden="true"></i> New sale</h2>
+            <h2 class="modal-title h5" id="tx-modal-title"><i class="bi bi-cart-plus" aria-hidden="true"></i> New sale</h2>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
           <div class="modal-body">
@@ -135,6 +136,7 @@
                 <select class="form-select" id="tx-payment-type" name="payment_type">
                   <option value="cash">Cash</option>
                   <option value="credit">Credit</option>
+                  <option value="mixed">Mixed / Partial</option>
                 </select>
               </div>
               <div class="mbms-field mb-0">

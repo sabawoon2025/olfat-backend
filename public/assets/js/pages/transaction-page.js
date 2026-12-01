@@ -407,6 +407,7 @@
       } else if (paymentType.value === 'credit' && !options.fromPaid) {
         paidEl.value = '0';
       }
+      // mixed/partial: keep the paid amount the user entered
     }
 
     var paid = num(paidEl && paidEl.value);
@@ -808,6 +809,221 @@
     global.open(billUrl(docId, kind || (isSales() ? 'sale' : 'purchase')), '_blank', 'noopener');
   }
 
+  function setEditMode(editingId, referenceLabel) {
+    var idEl = document.getElementById('tx-id');
+    var titleEl = document.getElementById('tx-modal-title');
+    var saveBtn = document.getElementById('tx-save-btn');
+    if (idEl) {
+      idEl.value = editingId ? String(editingId) : '';
+    }
+    if (titleEl) {
+      var base = isSales() ? 'Edit sale' : 'Edit purchase';
+      var create = isSales() ? 'New sale' : 'New purchase';
+      titleEl.textContent = editingId
+        ? base + (referenceLabel ? ' — ' + referenceLabel : '')
+        : create;
+    }
+    if (saveBtn) {
+      saveBtn.innerHTML = editingId
+        ? '<i class="bi bi-check2-circle" aria-hidden="true"></i> Save changes'
+        : '<i class="bi bi-check2-circle" aria-hidden="true"></i> Save &amp; invoice';
+    }
+  }
+
+  function clearEditMode() {
+    setEditMode('');
+  }
+
+  function categoryForVariant(variantId) {
+    var cats = categories();
+    for (var i = 0; i < cats.length; i += 1) {
+      var cat = cats[i].id;
+      var products = global.MBMS_CATALOG.products(cat);
+      for (var p = 0; p < products.length; p += 1) {
+        var variants = global.MBMS_CATALOG.variants(cat, products[p].id);
+        for (var v = 0; v < variants.length; v += 1) {
+          if (String(variants[v].id) === String(variantId)) {
+            return { category: cat, productId: products[p].id };
+          }
+        }
+      }
+    }
+    return { category: '', productId: '' };
+  }
+
+  function prefillFromRecord(record) {
+    if (!record) {
+      return;
+    }
+    priceManual = true;
+    paidManual = true;
+    setEditMode(record.id, record.reference_no || '');
+
+    var partyEl = document.getElementById('tx-party');
+    var partyId = isSales() ? record.customer_id : record.supplier_id;
+    if (partyEl && partyId) {
+      partyEl.value = String(partyId);
+    }
+
+    var dateEl = document.getElementById('tx-date');
+    if (dateEl && record.date) {
+      dateEl.value = String(record.date).slice(0, 10);
+    }
+
+    var locationEl = document.getElementById('tx-location');
+    if (locationEl && record.location_id) {
+      locationEl.value = String(record.location_id);
+    }
+
+    var notesEl = document.getElementById('tx-notes');
+    if (notesEl) {
+      notesEl.value = record.notes || '';
+    }
+
+    var paidEl = document.getElementById('tx-paid');
+    if (paidEl) {
+      paidEl.value = record.paid_raw != null ? String(record.paid_raw) : String(record.paid || '');
+    }
+
+    if (isSales()) {
+      var paymentEl = document.getElementById('tx-payment-type');
+      if (paymentEl && record.payment_type) {
+        var payType = String(record.payment_type).toLowerCase();
+        if (payType === 'cash' || payType === 'credit' || payType === 'mixed') {
+          paymentEl.value = payType;
+        }
+      }
+    }
+
+    if (record.currency) {
+      setCurrencyControls(record.currency, true);
+    }
+
+    var lines = Array.isArray(record.items) && record.items.length
+      ? record.items
+      : [{
+        product_variant_id: record.variant_id,
+        quantity_raw: record.quantity,
+        unit_price_raw: record.price_raw
+      }];
+
+    if (usesMultiLines()) {
+      var container = document.getElementById('tx-lines');
+      if (container) {
+        container.innerHTML = '';
+      }
+      lines.forEach(function (line) {
+        var lineEl = addLine();
+        if (!lineEl) {
+          return;
+        }
+        var variantId = line.product_variant_id || line.variant_id;
+        var resolved = categoryForVariant(variantId);
+        var categorySelect = lineEl.querySelector('[data-line="category"]');
+        var productSelect = lineEl.querySelector('[data-line="product"]');
+        var variantSelect = lineEl.querySelector('[data-line="variant"]');
+        if (categorySelect && resolved.category) {
+          categorySelect.value = resolved.category;
+        }
+        fillLineDependentSelects(lineEl);
+        if (productSelect && resolved.productId) {
+          productSelect.value = String(resolved.productId);
+        }
+        fillLineDependentSelects(lineEl);
+        if (variantSelect && variantId) {
+          variantSelect.value = String(variantId);
+        }
+        lineEl.dataset.priceManual = '1';
+        var qtyInput = lineEl.querySelector('[data-line="quantity"]');
+        var priceInput = lineEl.querySelector('[data-line="price"]');
+        if (qtyInput) {
+          qtyInput.value = line.quantity_raw != null ? String(line.quantity_raw) : String(line.quantity || '');
+        }
+        if (priceInput) {
+          priceInput.value = line.unit_price_raw != null
+            ? String(line.unit_price_raw)
+            : String(line.unit_price || line.price || '');
+        }
+        updateLineTotals(lineEl);
+      });
+      if (!lines.length) {
+        resetLines();
+      }
+    } else {
+      var line = lines[0] || {};
+      var variantId = line.product_variant_id || line.variant_id || record.variant_id;
+      var resolvedSingle = categoryForVariant(variantId);
+      var categorySelect = document.getElementById('tx-category');
+      if (categorySelect && (resolvedSingle.category || record.category)) {
+        categorySelect.value = resolvedSingle.category || record.category;
+      }
+      fillDependentSelects();
+      var productSelect = document.getElementById('tx-product');
+      if (productSelect && resolvedSingle.productId) {
+        productSelect.value = String(resolvedSingle.productId);
+      }
+      fillDependentSelects();
+      var variantSelect = document.getElementById('tx-variant');
+      if (variantSelect && variantId) {
+        variantSelect.value = String(variantId);
+      }
+      var qtyEl = document.getElementById('tx-quantity');
+      var priceEl = document.getElementById('tx-price');
+      if (qtyEl) {
+        qtyEl.value = line.quantity_raw != null
+          ? String(line.quantity_raw)
+          : String(line.quantity || record.quantity || '');
+      }
+      if (priceEl) {
+        priceEl.value = line.unit_price_raw != null
+          ? String(line.unit_price_raw)
+          : String(line.unit_price || line.price || record.price_raw || record.price || '');
+      }
+      priceManual = true;
+    }
+
+    syncTotals({ keepPaid: true });
+    updateStockHint();
+    refreshAutocomplete();
+  }
+
+  function openEditInvoice(id) {
+    if (!id || !global.MBMS_API || typeof global.MBMS_API.get !== 'function') {
+      return Promise.reject(new Error('Invoice id is required.'));
+    }
+    return global.MBMS_API.get(endpoint() + '/' + encodeURIComponent(id)).then(function (response) {
+      var record = global.MBMS_UTILS.unwrap(response.data) || response.data || {};
+      var partyId = isSales() ? record.customer_id : record.supplier_id;
+      return warmLookups(partyId).then(function () {
+        prefillFromRecord(record);
+        var modalEl = document.getElementById('txModal');
+        if (modalEl) {
+          bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+      });
+    });
+  }
+
+  function handleEditQueryParam() {
+    var editId = global.MBMS_RECORDS.queryParam('edit');
+    if (!editId) {
+      return;
+    }
+    openEditInvoice(editId).catch(function (error) {
+      global.MBMS_UI.notify({
+        type: 'danger',
+        message: global.MBMS_UTILS.getErrorMessage(error, 'Could not load invoice for editing.')
+      });
+    });
+    try {
+      var url = new URL(global.location.href);
+      url.searchParams.delete('edit');
+      global.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
   function dualMoneyParts(parts) {
     return moneyText(parts.afn) + ' AFN · ' + moneyText(parts.usd) + ' USD';
   }
@@ -932,6 +1148,19 @@
         },
         { key: 'location' },
         {
+          render: function (row) {
+            if (!row.id) {
+              return '';
+            }
+            return global.MBMS_RECORDS.actionButton(
+              { 'data-edit-tx': row.id },
+              'Edit',
+              'bi-pencil',
+              'btn-outline-secondary'
+            );
+          }
+        },
+        {
           key: 'bill',
           render: function (row) {
             if (!row.id) {
@@ -955,7 +1184,20 @@
               : '<span class="badge text-bg-success">0.00</span>';
           }
         },
-        { key: 'location' }
+        { key: 'location' },
+        {
+          render: function (row) {
+            if (!row.id) {
+              return '';
+            }
+            return global.MBMS_RECORDS.actionButton(
+              { 'data-edit-tx': row.id },
+              'Edit',
+              'bi-pencil',
+              'btn-outline-secondary'
+            );
+          }
+        }
       );
     }
     global.MBMS_RECORDS.renderTable(body, rows, columns);
@@ -1130,6 +1372,7 @@
   function openNewModal(partyId) {
     priceManual = false;
     paidManual = false;
+    clearEditMode();
     setupFormLookups(partyId || '');
     var modalEl = document.getElementById('txModal');
     if (modalEl) {
@@ -1342,13 +1585,30 @@
       setupFormLookups();
       warmLookups().then(function () {
         handleReturnFromParty();
+        handleEditQueryParam();
       });
+
+      var listBody = document.getElementById('tx-list-body');
+      if (listBody) {
+        listBody.addEventListener('click', function (event) {
+          var editBtn = event.target.closest('[data-edit-tx]');
+          if (editBtn) {
+            openEditInvoice(editBtn.getAttribute('data-edit-tx')).catch(function (error) {
+              global.MBMS_UI.notify({
+                type: 'danger',
+                message: global.MBMS_UTILS.getErrorMessage(error, 'Could not load invoice for editing.')
+              });
+            });
+          }
+        });
+      }
       ensureStockIndex();
 
       var form = document.getElementById('tx-form');
       global.MBMS_UI.bindReset(form, document.getElementById('tx-reset'), function () {
         priceManual = false;
         paidManual = false;
+        clearEditMode();
         setupFormLookups();
         updateStockHint();
       });
@@ -1401,9 +1661,9 @@
               };
             }
             var multiRemaining = roundMoney(Math.max(0, multiTotal - multiPaid));
+            var editId = (document.getElementById('tx-id') || {}).value;
             var first = collected.lines[0];
             var record = {
-              id: 'local-' + Date.now(),
               category: first.category,
               product: collected.lines.map(function (line) { return line.product; }).join(', '),
               variant: collected.lines.length > 1
@@ -1432,7 +1692,15 @@
                 };
               })
             };
-            return global.MBMS_RECORDS.submitOrMock('post', endpoint(), record, function (body) {
+            if (!editId) {
+              record.id = 'local-' + Date.now();
+            }
+            var submitMethod = editId ? 'put' : 'post';
+            var submitPath = editId ? endpoint() + '/' + encodeURIComponent(editId) : endpoint();
+            return global.MBMS_RECORDS.submitOrMock(submitMethod, submitPath, record, function (body) {
+              if (editId) {
+                return global.MBMS_RECORDS.storeUpdate(storeKey(), editId, body);
+              }
               return global.MBMS_RECORDS.storeSave(storeKey(), body);
             }).then(function (result) {
               var saved = global.MBMS_UTILS.unwrap(result.data) || result.data || {};
@@ -1440,17 +1708,24 @@
                 type: result.source === 'api' ? 'success' : 'warning',
                 title: result.source === 'api' ? 'Saved' : 'Saved locally',
                 message: result.source === 'api'
-                  ? 'Sale saved. Opening the invoice for print or WhatsApp.'
+                  ? (editId
+                    ? 'Sale updated. Related stock, balances, and reports were refreshed.'
+                    : 'Sale saved. Opening the invoice for print or WhatsApp.')
                   : 'API not connected. Sample record only. Stock was not changed in the browser.'
               });
               form.reset();
               form.classList.remove('was-validated');
               priceManual = false;
               paidManual = false;
+              clearEditMode();
               setupFormLookups();
               bootstrap.Modal.getOrCreateInstance(document.getElementById('txModal')).hide();
+              if (global.MBMS_API && typeof global.MBMS_API.invalidateCaches === 'function') {
+                global.MBMS_API.invalidateCaches(['sales', 'customers', 'stock', 'stockBalances', 'dashboard']);
+              }
               return Promise.all([
                 global.MBMS_RECORDS.fetchOrMock('customers', function () { return []; }).catch(function () { return null; }),
+                global.MBMS_RECORDS.fetchOrMock('stock', function () { return []; }).catch(function () { return null; }),
                 refreshCatalogAfterTrade()
               ]).then(function () {
                 return load();
@@ -1502,9 +1777,9 @@
             paid = total;
           }
           var remaining = roundMoney(Math.max(0, total - paid));
+          var editId = (document.getElementById('tx-id') || {}).value;
 
           var record = {
-            id: 'local-' + Date.now(),
             category: category,
             product: product ? product.name : values.product,
             variant: variant ? variant.label : values.variant,
@@ -1526,7 +1801,20 @@
           } else {
             record.supplier = values.party;
           }
-          return global.MBMS_RECORDS.submitOrMock('post', endpoint(), record, function (body) {
+          if (!editId) {
+            record.id = 'local-' + Date.now();
+          }
+          record.items = [{
+            product_variant_id: values.variant,
+            quantity: qty,
+            unit_price: price
+          }];
+          var submitMethod = editId ? 'put' : 'post';
+          var submitPath = editId ? endpoint() + '/' + encodeURIComponent(editId) : endpoint();
+          return global.MBMS_RECORDS.submitOrMock(submitMethod, submitPath, record, function (body) {
+            if (editId) {
+              return global.MBMS_RECORDS.storeUpdate(storeKey(), editId, body);
+            }
             return global.MBMS_RECORDS.storeSave(storeKey(), body);
           }).then(function (result) {
             var saved = global.MBMS_UTILS.unwrap(result.data) || result.data || {};
@@ -1534,20 +1822,35 @@
               type: result.source === 'api' ? 'success' : 'warning',
               title: result.source === 'api' ? 'Saved' : 'Saved locally',
               message: result.source === 'api'
-                ? (isSales()
-                  ? 'Sale saved. Opening the invoice for print or WhatsApp.'
-                  : 'Purchase saved. Stock, supplier balance, and dashboard totals were updated.')
+                ? (editId
+                  ? (isSales()
+                    ? 'Sale updated. Related stock, balances, and reports were refreshed.'
+                    : 'Purchase updated. Related stock, balances, and reports were refreshed.')
+                  : (isSales()
+                    ? 'Sale saved. Opening the invoice for print or WhatsApp.'
+                    : 'Purchase saved. Stock, supplier balance, and dashboard totals were updated.'))
                 : 'API not connected. Sample record only. Stock was not changed in the browser.'
             });
             form.reset();
             form.classList.remove('was-validated');
             priceManual = false;
             paidManual = false;
+            clearEditMode();
             setupFormLookups();
             bootstrap.Modal.getOrCreateInstance(document.getElementById('txModal')).hide();
+            if (global.MBMS_API && typeof global.MBMS_API.invalidateCaches === 'function') {
+              global.MBMS_API.invalidateCaches([
+                isSales() ? 'sales' : 'purchases',
+                isSales() ? 'customers' : 'suppliers',
+                'stock',
+                'stockBalances',
+                'dashboard'
+              ]);
+            }
             var partyPath = isSales() ? 'customers' : 'suppliers';
             return Promise.all([
               global.MBMS_RECORDS.fetchOrMock(partyPath, function () { return []; }).catch(function () { return null; }),
+              global.MBMS_RECORDS.fetchOrMock('stock', function () { return []; }).catch(function () { return null; }),
               refreshCatalogAfterTrade()
             ]).then(function () {
               return load();

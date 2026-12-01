@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Sale\StoreSalesReturnRequest;
+use App\Http\Requests\Sale\UpdateSalesReturnRequest;
 use App\Models\SalesReturn;
 use App\Services\Sale\SalesReturnService;
 use App\Support\ApiResponse;
@@ -64,5 +65,23 @@ class SalesReturnController extends Controller
         return ApiResponse::success(
             $salesReturn->load(['items.variant.product', 'sale', 'customer', 'location', 'user'])
         );
+    }
+
+    public function update(UpdateSalesReturnRequest $request, SalesReturn $salesReturn): JsonResponse
+    {
+        try {
+            $salesReturn = $this->salesReturnService->update($salesReturn, [
+                ...$request->validated(),
+                'user' => $request->user(),
+            ]);
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            return ApiResponse::error($e->getMessage(), null, 422);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('Sales return could not be updated.', null, 500);
+        }
+
+        return ApiResponse::success($salesReturn, 'Sales return updated');
     }
 }

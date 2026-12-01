@@ -637,6 +637,24 @@
     billSettings.currencyCode = 'AFN';
   }
 
+  function updateEditInvoiceLink(sale) {
+    var link = document.getElementById('bill-edit-invoice');
+    if (!link) {
+      return;
+    }
+    if (!sale || !sale.id) {
+      link.hidden = true;
+      return;
+    }
+    var purchase = isPurchaseBill(sale);
+    var page = purchase ? 'purchases.html' : 'sales.html';
+    var base = (global.MBMS_NAV && global.MBMS_NAV.asset)
+      ? global.MBMS_NAV.asset('pages/' + page)
+      : page;
+    link.href = base + '?edit=' + encodeURIComponent(sale.id);
+    link.hidden = false;
+  }
+
   function renderSale(sale) {
     currentSale = sale;
     var root = document.getElementById('bill-root');
@@ -663,6 +681,7 @@
     renderNotes(sale);
     renderSignatures();
     renderFooter(sale);
+    updateEditInvoiceLink(sale);
   }
 
   function customerName(sale) {

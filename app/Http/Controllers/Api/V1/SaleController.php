@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Sale\StoreSaleRequest;
+use App\Http\Requests\Sale\UpdateSaleRequest;
 use App\Http\Resources\V1\SaleResource;
 use App\Models\Sale;
 use App\Services\Sale\SaleService;
@@ -87,6 +88,29 @@ class SaleController extends Controller
 
         return ApiResponse::success(
             SaleResource::make($sale)->resolve()
+        );
+    }
+
+    public function update(UpdateSaleRequest $request, Sale $sale): JsonResponse
+    {
+        try {
+            $sale = $this->saleService->update($sale, [
+                ...$request->validated(),
+                'user' => $request->user(),
+            ]);
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            return ApiResponse::error($e->getMessage(), null, 422);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('Sale could not be updated.', null, 500);
+        }
+
+        $sale->load(['items.variant.product', 'customer', 'location', 'user']);
+
+        return ApiResponse::success(
+            SaleResource::make($sale)->resolve(),
+            'Sale updated'
         );
     }
 }

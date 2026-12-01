@@ -74,6 +74,7 @@
               <th>Amount</th>
               <th>Reason</th>
               <th>Location</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody id="ret-body"></tbody>
@@ -86,6 +87,7 @@
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
       <div class="modal-content mbms-return-modal">
         <form id="ret-form" novalidate>
+          <input type="hidden" id="ret-id" name="id" value="">
           <div class="modal-header">
             <h2 class="modal-title h5" id="ret-modal-title"><i class="bi bi-arrow-return-left" aria-hidden="true"></i> Record sales return</h2>
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>

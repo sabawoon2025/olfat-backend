@@ -3,6 +3,7 @@
 namespace App\Services\Payment;
 
 use App\Enums\Currency;
+use App\Enums\PaymentTransactionType;
 use App\Models\Purchase;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
@@ -29,7 +30,8 @@ class SupplierPaymentService
      *     purchase_id?:int|null,
      *     currency?:string|null,
      *     paid_at?:\DateTimeInterface|string|null,
-     *     notes?:string|null
+     *     notes?:string|null,
+     *     transaction_type?:string|null
      * }  $data
      */
     public function create(array $data): SupplierPayment
@@ -129,9 +131,132 @@ class SupplierPaymentService
                 'paid_at' => $data['paid_at'] ?? now(),
                 'notes' => $data['notes'] ?? null,
                 'currency' => $currency,
+                'transaction_type' => $this->resolveTransactionType($data['transaction_type'] ?? null),
             ]);
 
             $this->applyToPurchases($openPurchases, $amount);
+            PartyBalanceSync::rebuildSupplier((int) $supplier->id);
+
+            return $payment->load(['supplier', 'location', 'user', 'purchase']);
+        }, attempts: self::DEADLOCK_RETRIES);
+    }
+
+    /**
+     * @param  array{
+     *     supplier_id?:int,
+     *     location_id?:int,
+     *     user:User,
+     *     amount?:float|string,
+     *     purchase_id?:int|null,
+     *     currency?:string|null,
+     *     paid_at?:\DateTimeInterface|string|null,
+     *     notes?:string|null,
+     *     transaction_type?:string|null
+     * }  $data
+     */
+    public function update(SupplierPayment $payment, array $data): SupplierPayment
+    {
+        return DB::transaction(function () use ($payment, $data) {
+            $payment = SupplierPayment::query()
+                ->whereKey($payment->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $supplierId = (int) ($data['supplier_id'] ?? $payment->supplier_id);
+            $locationId = (int) ($data['location_id'] ?? $payment->location_id);
+            $purchaseId = (int) ($data['purchase_id'] ?? $payment->purchase_id);
+            $amount = round((float) ($data['amount'] ?? $payment->amount), 2);
+            if ($amount <= 0) {
+                throw new InvalidArgumentException('Payment amount must be greater than zero.');
+            }
+
+            ProvinceScope::assertSameProvince(
+                $data['user'] ?? null,
+                $locationId,
+                'You can only pay suppliers in your own province.'
+            );
+
+            $supplier = Supplier::query()
+                ->whereKey($supplierId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $oldAmount = round((float) $payment->amount, 2);
+            if ($payment->purchase_id) {
+                $oldPurchase = Purchase::query()
+                    ->whereKey($payment->purchase_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                $this->reverseFromPurchase($oldPurchase, $oldAmount);
+            }
+
+            // Rebuild after reverse so party balance matches purchase remainings before re-apply.
+            PartyBalanceSync::rebuildSupplier($supplierId);
+            $supplier->refresh();
+
+            $purchase = Purchase::query()
+                ->whereKey($purchaseId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ((int) $purchase->supplier_id !== $supplierId) {
+                throw new InvalidArgumentException('Purchase does not belong to this supplier.');
+            }
+
+            ProvinceScope::assertSameProvince(
+                $data['user'] ?? null,
+                (int) $purchase->location_id,
+                'You can only pay for purchases from your own province.'
+            );
+
+            if ((int) $purchase->location_id !== $locationId) {
+                throw new InvalidArgumentException('Payment location must match the purchase province.');
+            }
+
+            $purchaseRemaining = round((float) $purchase->remaining_amount, 2);
+            if ($amount > $purchaseRemaining) {
+                throw new InvalidArgumentException('Payment amount cannot exceed the purchase remaining balance.');
+            }
+
+            $currency = CurrencyGuard::normalize(
+                $purchase->currency ?? ($data['currency'] ?? $payment->currency ?? Currency::Afn->value)
+            );
+
+            if (CurrencyGuard::normalize((string) ($purchase->currency ?: Currency::Afn->value)) !== $currency) {
+                throw new InvalidArgumentException('Payment currency must match the purchase currency.');
+            }
+
+            $balanceColumn = CurrencyGuard::partyBalanceColumn($currency);
+            $balanceBefore = round((float) $supplier->{$balanceColumn}, 2);
+
+            if ($amount > $balanceBefore) {
+                throw new InvalidArgumentException(
+                    $currency === Currency::Usd->value
+                        ? 'Payment amount cannot exceed supplier USD balance.'
+                        : 'Payment amount cannot exceed supplier balance.'
+                );
+            }
+
+            $balanceAfter = round($balanceBefore - $amount, 2);
+
+            $this->applyToPurchases(collect([$purchase]), $amount);
+
+            $payment->fill([
+                'supplier_id' => $supplier->id,
+                'location_id' => $locationId,
+                'purchase_id' => $purchase->id,
+                'amount' => $amount,
+                'balance_before' => $balanceBefore,
+                'balance_after' => $balanceAfter,
+                'paid_at' => $data['paid_at'] ?? $payment->paid_at,
+                'notes' => array_key_exists('notes', $data) ? $data['notes'] : $payment->notes,
+                'currency' => $currency,
+                'transaction_type' => $this->resolveTransactionType(
+                    $data['transaction_type'] ?? $payment->transaction_type?->value
+                ),
+            ]);
+            $payment->save();
+
             PartyBalanceSync::rebuildSupplier((int) $supplier->id);
 
             return $payment->load(['supplier', 'location', 'user', 'purchase']);
@@ -185,5 +310,25 @@ class SupplierPaymentService
 
             $left = round($left - $apply, 2);
         }
+    }
+
+    private function reverseFromPurchase(Purchase $purchase, float $amount): void
+    {
+        $purchase->paid_amount = round(max(0, (float) $purchase->paid_amount - $amount), 2);
+        $purchase->remaining_amount = round((float) $purchase->remaining_amount + $amount, 2);
+        $maxRemaining = round(max(0, (float) $purchase->total_amount - (float) $purchase->paid_amount), 2);
+        if ($purchase->remaining_amount > $maxRemaining) {
+            $purchase->remaining_amount = $maxRemaining;
+        }
+        $purchase->save();
+    }
+
+    private function resolveTransactionType(?string $type): PaymentTransactionType
+    {
+        if ($type === null || $type === '') {
+            return PaymentTransactionType::Payment;
+        }
+
+        return PaymentTransactionType::from($type);
     }
 }

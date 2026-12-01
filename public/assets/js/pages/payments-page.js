@@ -70,7 +70,7 @@
     return String(doc.currency || 'AFN').toUpperCase() === 'USD' ? 'USD' : 'AFN';
   }
 
-  function openBillsForParty(partyId, currency) {
+  function openBillsForParty(partyId, currency, includeBillId) {
     var loc = workLocationId();
     var code = currency || selectedCurrency();
     if (!partyId) {
@@ -86,11 +86,44 @@
       if (docCurrency(doc) !== code) {
         return false;
       }
+      if (includeBillId && String(doc.id) === String(includeBillId)) {
+        return true;
+      }
       var remaining = doc.remaining_raw != null ? num(doc.remaining_raw) : num(doc.remaining);
       return remaining > 0.00001;
     }).slice().sort(function (a, b) {
       return String(a.date || '').localeCompare(String(b.date || '')) || (num(a.id) - num(b.id));
     });
+  }
+
+  function editingPaymentId() {
+    return (document.getElementById('pay-id') || {}).value || '';
+  }
+
+  function editingPayment() {
+    var id = editingPaymentId();
+    return id ? findPayment(id) : null;
+  }
+
+  function editAmountBonus() {
+    var record = editingPayment();
+    if (!record) {
+      return 0;
+    }
+    return roundMoney(record.amount_raw != null ? num(record.amount_raw) : num(record.amount));
+  }
+
+  function effectiveBillRemaining(doc) {
+    var remaining = billRemaining(doc);
+    var record = editingPayment();
+    if (!record || !doc) {
+      return remaining;
+    }
+    var linked = record.bill_id || record.sale_id || record.purchase_id;
+    if (String(linked) === String(doc.id)) {
+      return roundMoney(remaining + editAmountBonus());
+    }
+    return remaining;
   }
 
   function provinceOutstanding(partyId, currency) {
@@ -130,13 +163,30 @@
 
   function fillBillSelect(selectedId) {
     var party = selectedParty();
-    var bills = party ? openBillsForParty(party.id, selectedCurrency()) : [];
     var keep = selectedId || ((document.getElementById('pay-bill') || {}).value || '');
+    var edit = editingPayment();
+    if (!keep && edit) {
+      keep = edit.bill_id || edit.sale_id || edit.purchase_id || '';
+    }
+    var bills = party ? openBillsForParty(party.id, selectedCurrency(), keep) : [];
+    if (keep && party && !bills.some(function (doc) { return String(doc.id) === String(keep); })) {
+      var linked = tradeDocs().filter(function (doc) {
+        return String(doc.id) === String(keep);
+      })[0];
+      if (linked) {
+        bills = bills.concat([linked]);
+      }
+    }
     global.MBMS_RECORDS.fillSelect(
       document.getElementById('pay-bill'),
       bills,
       function (row) { return row.id; },
-      billLabel,
+      function (row) {
+        var rem = effectiveBillRemaining(row);
+        var ref = row.reference_no || ('#' + row.id);
+        var date = row.date || '';
+        return ref + (date ? (' · ' + date) : '') + ' · unpaid ' + moneyText(rem);
+      },
       keep,
       bills.length
         ? ('Select unpaid ' + (isCustomer() ? 'sale' : 'purchase') + ' bill')
@@ -152,13 +202,16 @@
     }
   }
 
-  function partyRows() {
+  function partyRows(includePartyId) {
     var all = isCustomer() ? global.MBMS_CATALOG.customers() : global.MBMS_CATALOG.suppliers();
     var loc = workLocationId();
     if (!loc) {
       return all;
     }
     return (all || []).filter(function (row) {
+      if (includePartyId && String(row.id) === String(includePartyId)) {
+        return true;
+      }
       return provinceOutstanding(row.id, 'AFN') > 0 || provinceOutstanding(row.id, 'USD') > 0;
     });
   }
@@ -171,7 +224,8 @@
 
   function selectedParty() {
     var id = (document.getElementById('pay-person') || {}).value || '';
-    return partyRows().filter(function (row) {
+    var all = isCustomer() ? global.MBMS_CATALOG.customers() : global.MBMS_CATALOG.suppliers();
+    return (all || []).filter(function (row) {
       return String(row.id) === String(id);
     })[0] || null;
   }
@@ -269,9 +323,23 @@
   }
 
   function fillPartySelect(selectedId) {
-    var rows = partyRows().slice().sort(function (a, b) {
+    var keep = selectedId || ((document.getElementById('pay-person') || {}).value || '');
+    var edit = editingPayment();
+    if (!keep && edit) {
+      keep = edit.person_id || edit.person || '';
+    }
+    var rows = partyRows(keep).slice().sort(function (a, b) {
       return String(a.name || '').localeCompare(String(b.name || ''));
     });
+    if (keep && !rows.some(function (row) { return String(row.id) === String(keep); })) {
+      var all = isCustomer() ? global.MBMS_CATALOG.customers() : global.MBMS_CATALOG.suppliers();
+      var missing = (all || []).filter(function (row) {
+        return String(row.id) === String(keep);
+      })[0];
+      if (missing) {
+        rows = rows.concat([missing]);
+      }
+    }
     global.MBMS_RECORDS.fillSelect(
       document.getElementById('pay-person'),
       rows,
@@ -288,7 +356,7 @@
         }
         return row.name + (parts.length ? ' · ' + parts.join(' · ') : '');
       },
-      selectedId || '',
+      keep || '',
       rows.length
         ? ('Select ' + (isCustomer() ? 'customer' : 'supplier'))
         : (workLocationId()
@@ -329,7 +397,7 @@
 
     var currency = selectedCurrency();
     var partyBefore = partyBalance(party, currency);
-    var before = bill ? billRemaining(bill) : 0;
+    var before = bill ? effectiveBillRemaining(bill) : 0;
     var after = roundMoney(Math.max(0, before - amount));
     var over = amount > 0 && amount > before + 0.00001;
     var afn = partyBalance(party, 'AFN');
@@ -444,6 +512,11 @@
       },
       {
         render: function (row) {
+          return global.MBMS_UTILS.escapeHtml(row.type || 'Payment');
+        }
+      },
+      {
+        render: function (row) {
           return '<span class="mbms-stock-pill is-success">' +
             global.MBMS_UTILS.escapeHtml(row.amount || moneyText(row.amount_raw)) +
             '</span>';
@@ -460,8 +533,50 @@
         }
       },
       { key: 'location' },
-      { key: 'user' }
+      { key: 'user' },
+      {
+        render: function (row) {
+          return global.MBMS_RECORDS.actionButton(
+            { 'data-edit-payment': row.id },
+            'Edit',
+            'bi-pencil'
+          );
+        }
+      }
     ]);
+  }
+
+  function findPayment(id) {
+    return mockList().filter(function (row) {
+      return String(row.id) === String(id);
+    })[0] || null;
+  }
+
+  function openEditPayment(id) {
+    var record = findPayment(id);
+    if (!record) {
+      return;
+    }
+    warmParties().then(function () {
+      fillPartySelect(record.person_id || record.person);
+      fillBillSelect(record.bill_id || record.sale_id || record.purchase_id);
+      var form = document.getElementById('pay-form');
+      document.getElementById('pay-id').value = record.id;
+      document.getElementById('pay-amount').value = record.amount_raw != null ? String(record.amount_raw) : '';
+      document.getElementById('pay-date').value = record.date || todayIso();
+      document.getElementById('pay-description').value = record.description || '';
+      document.getElementById('pay-location').value = record.location_id || record.location || '';
+      var typeEl = document.getElementById('pay-type');
+      if (typeEl) {
+        typeEl.value = record.transaction_type || 'payment';
+      }
+      var currencyEl = document.getElementById('pay-currency');
+      if (currencyEl && record.currency) {
+        currencyEl.value = record.currency;
+      }
+      global.MBMS_UTILS.setIconHeading(document.getElementById('pay-modal-title'), 'bi-pencil', 'Edit payment');
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('payModal')).show();
+    });
   }
 
   function load() {
@@ -492,6 +607,8 @@
   function resetForm() {
     var form = document.getElementById('pay-form');
     form.reset();
+    document.getElementById('pay-id').value = '';
+    global.MBMS_UTILS.setIconHeading(document.getElementById('pay-modal-title'), 'bi-cash-coin', 'New payment');
     form.classList.remove('was-validated');
     var date = document.getElementById('pay-date');
     if (date) {
@@ -574,13 +691,20 @@
 
       global.MBMS_UI.bindReset(document.getElementById('pay-form'), document.getElementById('pay-reset'), resetForm);
 
+      document.getElementById('pay-list-body').addEventListener('click', function (event) {
+        var button = event.target.closest('[data-edit-payment]');
+        if (button) {
+          openEditPayment(button.getAttribute('data-edit-payment'));
+        }
+      });
+
       global.MBMS_UI.bindForm(document.getElementById('pay-form'), {
         onSubmit: function (values) {
           var party = selectedParty();
           var bill = selectedBill();
           var currency = values.currency === 'USD' ? 'USD' : 'AFN';
           var amount = roundMoney(num(values.amount));
-          var balance = billRemaining(bill);
+          var balance = effectiveBillRemaining(bill);
 
           if (!party) {
             throw {
@@ -626,10 +750,15 @@
             bill: bill.id,
             bill_id: bill.id,
             sale_id: isCustomer() ? bill.id : null,
-            purchase_id: isCustomer() ? null : bill.id
+            purchase_id: isCustomer() ? null : bill.id,
+            transaction_type: values.transaction_type || 'payment'
           };
 
-          return global.MBMS_RECORDS.submitOrMock('post', endpoint(), record).then(function (result) {
+          var payId = values.id;
+          var method = payId ? 'put' : 'post';
+          var path = endpoint() + (payId ? '/' + payId : '');
+
+          return global.MBMS_RECORDS.submitOrMock(method, path, record).then(function (result) {
             var after = result.data && result.data.balance_after
               ? result.data.balance_after
               : moneyText(roundMoney(balance - amount));

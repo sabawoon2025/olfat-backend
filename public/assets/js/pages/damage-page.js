@@ -4,6 +4,8 @@
 (function (global) {
   'use strict';
 
+  var editDamageQtyBonus = 0;
+
   function num(value) {
     var n = Number(String(value == null ? '' : value).replace(/,/g, '').trim());
     return Number.isFinite(n) ? n : 0;
@@ -24,6 +26,12 @@
 
   function mockList() {
     return (global.MBMS_MOCK && global.MBMS_MOCK.damages) || [];
+  }
+
+  function findDamage(id) {
+    return mockList().filter(function (row) {
+      return String(row.id) === String(id);
+    })[0] || null;
   }
 
   function refreshAutocomplete() {
@@ -93,6 +101,9 @@
 
     var stock = availableStock();
     var available = stock.qty != null ? num(stock.qty) : 0;
+    if (editDamageQtyBonus > 0) {
+      available += editDamageQtyBonus;
+    }
     var place = stock.location || locationName || 'this location';
 
     if (hint) {
@@ -230,7 +241,16 @@
       },
       { key: 'reason' },
       { key: 'location' },
-      { key: 'user' }
+      { key: 'user' },
+      {
+        render: function (row) {
+          return global.MBMS_RECORDS.actionButton(
+            { 'data-edit-damage': row.id },
+            'Edit',
+            'bi-pencil'
+          );
+        }
+      }
     ]);
   }
 
@@ -290,7 +310,88 @@
     );
   }
 
+  function catalogPickForVariant(variantId) {
+    if (!variantId) {
+      return null;
+    }
+    var categories = global.MBMS_CATALOG.purchaseCategories();
+    for (var c = 0; c < categories.length; c += 1) {
+      var category = categories[c];
+      var products = global.MBMS_CATALOG.products(category.id);
+      for (var p = 0; p < products.length; p += 1) {
+        var product = products[p];
+        var variants = global.MBMS_CATALOG.variants(category.id, product.id);
+        for (var v = 0; v < variants.length; v += 1) {
+          if (String(variants[v].id) === String(variantId)) {
+            return {
+              category: category.id,
+              productId: product.id,
+              variantId: variants[v].id
+            };
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function prefillProductFields(row) {
+    var pick = catalogPickForVariant(row.variant_id);
+    var categoryId = (pick && pick.category) || row.category_id || '';
+    if (!categoryId) {
+      return;
+    }
+    document.getElementById('dmg-category').value = String(categoryId);
+    fillProducts();
+    if (pick && pick.productId) {
+      document.getElementById('dmg-product').value = String(pick.productId);
+      fillVariants();
+    }
+    if (pick && pick.variantId) {
+      document.getElementById('dmg-variant').value = String(pick.variantId);
+    }
+    if (row.location_id) {
+      document.getElementById('dmg-location').value = String(row.location_id);
+    }
+    updateUnitAndStock();
+  }
+
+  function setDamageCatalogLocked(locked) {
+    ['dmg-category', 'dmg-product', 'dmg-variant', 'dmg-location'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) {
+        el.disabled = !!locked;
+      }
+    });
+  }
+
+  function openEditDamage(row) {
+    editDamageQtyBonus = row.quantity_raw != null ? num(row.quantity_raw) : num(row.quantity);
+    warmCatalog().then(function () {
+      prefillProductFields(row);
+      document.getElementById('dmg-id').value = row.id;
+      document.getElementById('dmg-quantity').value = row.quantity_raw != null
+        ? String(row.quantity_raw)
+        : String(row.quantity || '');
+      document.getElementById('dmg-reason').value = row.reason || '';
+      var notesEl = document.getElementById('dmg-notes');
+      if (notesEl) {
+        notesEl.value = row.notes || '';
+      }
+      document.getElementById('dmg-date').value = row.date || todayIso();
+      setDamageCatalogLocked(true);
+      global.MBMS_UTILS.setIconHeading(
+        document.querySelector('#dmgModal .modal-title'),
+        'bi-pencil',
+        'Edit damage record'
+      );
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('dmgModal')).show();
+    });
+  }
+
   function resetFormExtras() {
+    editDamageQtyBonus = 0;
+    setDamageCatalogLocked(false);
     var date = document.getElementById('dmg-date');
     if (date) {
       date.value = todayIso();
@@ -298,6 +399,11 @@
     global.MBMS_RECORDS.fillWorkLocation(document.getElementById('dmg-location'));
     fillProducts();
     updateUnitAndStock();
+    global.MBMS_UTILS.setIconHeading(
+      document.querySelector('#dmgModal .modal-title'),
+      'bi-exclamation-triangle',
+      'Record damage'
+    );
   }
 
   global.MBMS_PAGE = {
@@ -339,7 +445,12 @@
         }
       });
 
-      document.getElementById('dmgModal').addEventListener('show.bs.modal', function () {
+      document.getElementById('dmgModal').addEventListener('show.bs.modal', function (event) {
+        var trigger = event.relatedTarget;
+        if (trigger && trigger.id === 'open-damage-modal') {
+          document.getElementById('dmg-id').value = '';
+          resetFormExtras();
+        }
         if (!(document.getElementById('dmg-date') || {}).value) {
           document.getElementById('dmg-date').value = todayIso();
         }
@@ -348,7 +459,20 @@
       });
 
       global.MBMS_UI.bindReset(document.getElementById('dmg-form'), document.getElementById('dmg-reset'), function () {
+        document.getElementById('dmg-id').value = '';
         resetFormExtras();
+      });
+
+      document.getElementById('dmg-body').addEventListener('click', function (event) {
+        var btn = event.target.closest('[data-edit-damage]');
+        if (!btn) {
+          return;
+        }
+        var row = findDamage(btn.getAttribute('data-edit-damage'));
+        if (!row) {
+          return;
+        }
+        openEditDamage(row);
       });
 
       var form = document.getElementById('dmg-form');
@@ -372,7 +496,7 @@
           global.MBMS_UI.notify({ type: 'danger', message: 'Enter a quantity greater than zero.' });
           return;
         }
-        if (available != null && qty > available + 0.00001) {
+        if (available != null && qty > available + editDamageQtyBonus + 0.00001) {
           global.MBMS_UI.notify({
             type: 'danger',
             message: 'Only ' + formatQty(available) + ' available at this location.'
@@ -404,15 +528,20 @@
           location_id: values.location
         };
 
-        global.MBMS_RECORDS.submitOrMock('post', 'damaged-stock', record).then(function (result) {
+        var editId = values.id;
+        var method = editId ? 'put' : 'post';
+        var path = 'damaged-stock' + (editId ? '/' + editId : '');
+
+        global.MBMS_RECORDS.submitOrMock(method, path, record).then(function (result) {
           global.MBMS_UI.notify({
             type: result.source === 'api' ? 'success' : 'warning',
             message: result.source === 'api'
-              ? 'Damage recorded. Stock reduced by Laravel.'
+              ? (editId ? 'Damage record updated.' : 'Damage recorded. Stock reduced by Laravel.')
               : 'API not connected. Sample damage only.'
           });
           form.reset();
           form.classList.remove('was-validated');
+          editDamageQtyBonus = 0;
           resetFormExtras();
           bootstrap.Modal.getOrCreateInstance(document.getElementById('dmgModal')).hide();
           return ensureStockIndex().then(load);

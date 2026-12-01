@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Purchase\StorePurchaseReturnRequest;
+use App\Http\Requests\Purchase\UpdatePurchaseReturnRequest;
 use App\Models\PurchaseReturn;
 use App\Services\Purchase\PurchaseReturnService;
 use App\Support\ApiResponse;
@@ -64,5 +65,23 @@ class PurchaseReturnController extends Controller
         return ApiResponse::success(
             $purchaseReturn->load(['items.variant.product', 'purchase', 'supplier', 'location', 'user'])
         );
+    }
+
+    public function update(UpdatePurchaseReturnRequest $request, PurchaseReturn $purchaseReturn): JsonResponse
+    {
+        try {
+            $purchaseReturn = $this->purchaseReturnService->update($purchaseReturn, [
+                ...$request->validated(),
+                'user' => $request->user(),
+            ]);
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            return ApiResponse::error($e->getMessage(), null, 422);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('Purchase return could not be updated.', null, 500);
+        }
+
+        return ApiResponse::success($purchaseReturn, 'Purchase return updated');
     }
 }

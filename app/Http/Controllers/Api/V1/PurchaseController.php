@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Purchase\StorePurchaseRequest;
+use App\Http\Requests\Purchase\UpdatePurchaseRequest;
 use App\Http\Resources\V1\PurchaseResource;
 use App\Models\Purchase;
 use App\Services\Purchase\PurchaseService;
@@ -81,6 +82,29 @@ class PurchaseController extends Controller
 
         return ApiResponse::success(
             PurchaseResource::make($purchase)->resolve()
+        );
+    }
+
+    public function update(UpdatePurchaseRequest $request, Purchase $purchase): JsonResponse
+    {
+        try {
+            $purchase = $this->purchaseService->update($purchase, [
+                ...$request->validated(),
+                'user' => $request->user(),
+            ]);
+        } catch (InvalidArgumentException $e) {
+            return ApiResponse::error($e->getMessage(), null, 422);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ApiResponse::error('Purchase could not be updated.', null, 500);
+        }
+
+        $purchase->load(['items.variant.product', 'supplier', 'location', 'user']);
+
+        return ApiResponse::success(
+            PurchaseResource::make($purchase)->resolve(),
+            'Purchase updated'
         );
     }
 }
