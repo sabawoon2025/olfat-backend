@@ -1,2 +1,4 @@
 User-agent: *
-Disallow:
+Disallow: /pages/login.html
+Disallow: /api/
+Allow: /
