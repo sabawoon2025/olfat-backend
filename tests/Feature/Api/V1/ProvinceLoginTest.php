@@ -32,9 +32,7 @@ class ProvinceLoginTest extends TestCase
         $this->assertArrayNotHasKey('email', $locations->firstWhere('id', $kabul->id)['claimed_by']);
         $this->assertTrue($locations->firstWhere('id', $ghazni->id)['available']);
 
-        $emails = collect($response->json('data.users'))->pluck('email')->all();
-        $this->assertContains('user1@example.com', $emails);
-        $this->assertContains('user2@example.com', $emails);
+        $this->assertSame([], $response->json('data.users'));
     }
 
     public function test_first_login_claims_province_for_user(): void

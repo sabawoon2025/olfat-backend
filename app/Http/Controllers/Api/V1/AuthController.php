@@ -52,21 +52,10 @@ class AuthController extends Controller
             })
             ->values();
 
-        $users = User::query()
-            ->where('is_active', true)
-            ->orderBy('id')
-            ->get(['id', 'name', 'email', 'location_id'])
-            ->map(fn (User $user) => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'location_id' => $user->location_id,
-            ])
-            ->values();
-
+        // Do not expose account emails on this public endpoint (login page / search engines).
         return ApiResponse::success([
             'locations' => $locations,
-            'users' => $users,
+            'users' => [],
         ]);
     }
 
